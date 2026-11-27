@@ -1,6 +1,8 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      target: development
     init: true
     env_file: .env
     environment:
@@ -16,10 +18,16 @@ services:
         condition: service_healthy
     develop:
       watch:
-        - action: rebuild
+        - action: sync+exec
           path: ./src
-        - action: rebuild
+          target: /app/src
+          exec:
+            command: [ "bun", "run", "build" ]
+        - action: sync
           path: ./files
+          target: /app/files
+          ignore:
+            - temp/
         - action: rebuild
           path: ./package.json
         - action: rebuild

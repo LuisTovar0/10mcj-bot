@@ -58,6 +58,22 @@ RUN mkdir -p files/temp && chown bun:bun /app && chown -R bun:bun files/temp
 
 USER bun
 
+EXPOSE 15000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=45s \
+    CMD ["bun", "-e", "const response = await fetch(`http://127.0.0.1:${process.env.PORT}/health`); process.exit(response.ok ? 0 : 1);"]
+
+CMD ["bun", "build/app.js"]
+
+FROM runtime AS development
+
+COPY --from=build --chown=bun:bun /app/node_modules ./node_modules
+COPY --from=build --chown=bun:bun /app/src ./src
+COPY --chown=bun:bun tsconfig.json ./
+CMD ["bun", "--watch", "build/app.js"]
+
+FROM runtime AS production
+
 RUN test "$(id -u)" -ne 0 \
     && test "$(codex --version)" = 'codex-cli 0.172.0' \
     && bun --no-env-file -e 'const fs = require("node:fs"); const dir = "files/thumbnail-examples"; const images = fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isFile() && /\.(?:jpe?g|png)$/i.test(entry.name)); const isGuide = entry => entry.name.toLowerCase() === "instructions.jpg"; if (!images.some(isGuide)) throw new Error("Missing thumbnail design guide"); if (images.every(isGuide)) throw new Error("Missing thumbnail examples"); for (const entry of images) fs.accessSync(`${dir}/${entry.name}`, fs.constants.R_OK);'
@@ -66,10 +82,3 @@ RUN bun --no-env-file -e 'const { chromium } = require("playwright"); const brow
 
 # Exercise the native addon and media assets with only production dependencies.
 RUN bun --no-env-file -e 'require("reflect-metadata"); const fs = require("node:fs"); const CanvasService = require("./build/service/canvas.service").default; const image = await new CanvasService().generate(fs.readFileSync("files/rapaz.jpg"), "17 Novembro 2026", "10 Minutes with Jesus"); if (image.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Thumbnail smoke test failed"); console.log("Production thumbnail smoke test passed");'
-
-EXPOSE 15000
-
-HEALTHCHECK --interval=15s --timeout=5s --start-period=45s \
-    CMD ["bun", "-e", "const response = await fetch(`http://127.0.0.1:${process.env.PORT}/health`); process.exit(response.ok ? 0 : 1);"]
-
-CMD ["bun", "build/app.js"]

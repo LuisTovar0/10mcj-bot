@@ -1,12 +1,12 @@
 # Docker
 
-The production image is built from the repository's `Dockerfile`. Docker Compose uses that image
-for local development and adds a local MongoDB database. Fly.io uses the same Dockerfile for its
+The production image is built from the repository's `Dockerfile`. Docker Compose uses its development
+stage and adds a local MongoDB database. Fly.io uses the same Dockerfile for its
 production worker. The bot polls Telegram, so run only one active container per bot token.
 
 ## Local development with Docker Compose
 
-Install Docker Engine or Docker Desktop with Docker Compose. Create a local environment file from
+Install Docker Engine or Docker Desktop with Docker Compose 2.32.2 or later. Create a local environment file from
 the checked-in example if you do not already have one.
 
 ```sh
@@ -39,11 +39,14 @@ For automatic rebuilds during development, run Compose in the foreground with wa
 docker compose up --build --watch
 ```
 
-Changes to application source, included media, dependency manifests, TypeScript configuration,
-the Dockerfile, or `.dockerignore` rebuild the image and recreate the bot container. Changes to
-Compose configuration or `.env` require restarting the command. TypeScript is compiled during the
-image build, so build errors are reported before the replacement container starts. Press Ctrl+C to
-stop the stack. Without watch mode, rerun `docker compose up --build -d --wait` after changes.
+Source changes are synced into the running container, where TypeScript recompiles and the bot
+restarts. Compilation errors are reported in the logs and the last successful build keeps running.
+Media changes are synced too. Changes to dependency manifests, TypeScript configuration,
+the Dockerfile, or `.dockerignore` rebuild the image and recreate the bot container. Changes
+to Compose configuration or `.env` require restarting the command. Press Ctrl+C to stop the stack.
+Without watch mode, rerun `docker compose up --build -d --wait` after changes. The development build
+does not run the unit suite or the production image's smoke checks. Run `bun run test` separately
+when needed; a default production image build still runs its smoke checks.
 
 Useful lifecycle commands:
 
