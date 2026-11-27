@@ -9,9 +9,11 @@ import CodexThumbnailService from "../../../src/service/codex-thumbnail.service"
 
 const title = 'A oração: "Confia", com fé';
 const date = '25 Novembro 2026';
+const specialTag = 'São José · "Padroeiro"';
 const good = {
-  observedTitle: title, observedDate: date, backgroundFidelity: 4, visualQuality: 4, styleMatch: 4,
-  feedback: 'Texto legível',
+  observedTitle: title, observedDate: date, observedSpecialTag: null, backgroundFidelity: 4, visualQuality: 4,
+  styleMatch: 4,
+  layoutDefect: 'none', feedback: 'Texto legível',
 };
 const authJson = '{"auth_mode":"chatgpt","tokens":{"id_token":"test","refresh_token":"test","access_token":"test"}}';
 
@@ -106,8 +108,10 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     return args.filter((_, index) => args[index - 1] === '--image').map(path => basename(path));
   }
 
-  function job(service: AiThumbnailService, style?: ThumbnailStyle) {
-    const started = service.start({ title, date, style, async acknowledge() {}, async background() { return png('gray'); } });
+  function job(service: AiThumbnailService, style?: ThumbnailStyle, tag: string | null = null) {
+    const started = service.start({
+      title, date, style, specialTag: tag, async acknowledge() {}, async background() { return png('gray'); },
+    });
     assert.equal(started.status, 'started');
     return started.result;
   }
@@ -122,7 +126,7 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     await setSteps([
       { png: 'red.png', selection: { sampleNumber: 2 } }, {
         review: {
-          ...good, visualQuality: 3, feedback: 'Melhora o contraste do título',
+          ...good, layoutDefect: 'obscured-subject', feedback: 'Move the panel to the right of the headphones.',
         },
       },
       { png: 'green.png' }, { review: good },
@@ -132,7 +136,7 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     try {
       const running = job(service);
       assert.deepEqual(service.start({
-        title, date, async acknowledge() {}, async background() { return png('gray'); },
+        title, date, specialTag: null, async acknowledge() {}, async background() { return png('gray'); },
       }), { status: 'busy' });
       assert.deepEqual(await running, { status: 'ready', png: png('green'), quality: 'accepted' });
     } finally {
@@ -144,7 +148,7 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.ok(passes.every(pass => pass.args.includes('read-only') && pass.args.includes('web_search="disabled"')
         && [ 'shell_tool', 'unified_exec', 'plugins' ].every(feature => pass.args[pass.args.indexOf(feature) - 1] === '--disable')));
     assert.ok(passes.every(pass => pass.prompt.includes(JSON.stringify({
-      title, date,
+      title, date, specialTag: null,
     })) && !pass.args.includes(title)));
     for (const [ index, pass ] of passes.entries()) {
       const review = index % 2 === 1;
@@ -154,13 +158,15 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
           [ ...(review ? [ `candidate-${ (index + 1) / 2 }.png` ] : []),
             'background.png', 'pt-260103.png', 'pt-260104.jpg', 'instructions.jpg' ]);
       if (index > 0) assert.match(pass.prompt, /sample 2/);
+      assert.match(pass.prompt, /panel on the quieter side/);
+      assert.match(pass.prompt, /horizontal waveform from the divider/);
       if (!review) {
         const paths = pass.args.filter((_, argIndex) => pass.args[argIndex - 1] === '--image');
         assert.ok(pass.prompt.includes(JSON.stringify({ backgroundPath: paths[0], samplePaths: paths.slice(1, -1) })));
         assert.match(pass.prompt, /referenced_image_paths.*every sample path/);
       }
     }
-    assert.match(passes[2].prompt, /Melhora o contraste do título/);
+    assert.match(passes[2].prompt, /Move the panel to the right of the headphones/);
     await assertClean();
   });
 
@@ -186,10 +192,10 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
   it('keeps the design guide outside the samples and reviews against the requested template', async () => {
     for (const file of [ 'horizontal-especial.jpg', 'horizontal-1-line.jpg', 'vertical-special.png', 'vertical-yellow.png' ])
       await writeFile(join(examples, file), png('red'));
-    await setSteps([ { png: 'green.png' }, { review: good } ]);
+    await setSteps([ { png: 'green.png' }, { review: { ...good, observedSpecialTag: specialTag } } ]);
     assert.equal((await job(createService(), {
       layout: 'horizontal', template: 'special', separatorColor: '#654321',
-    })).status, 'ready');
+    }, specialTag)).status, 'ready');
     const [ generation, review ] = await readPasses();
     const attachments = attachmentNames(generation.args);
     assert.deepEqual(attachments, [
@@ -203,7 +209,9 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
       assert.match(pass.prompt, /1 numbered style samples/);
       assert.match(pass.prompt, /instructions.jpg, is the design guide/);
       assert.match(pass.prompt, /horizontal separator/);
+      assert.match(pass.prompt, /vertical waveform from the top edge to the divider/);
       assert.match(pass.prompt, /special template/);
+      assert.ok(pass.prompt.includes(JSON.stringify({ title, date, specialTag })));
       assert.match(pass.prompt, /#654321/);
     }
   });
@@ -211,10 +219,10 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
   it('uses a same-orientation color reference when the matching template lacks the requested color', async () => {
     for (const file of [ 'horizontal-especial-yellow.jpg', 'vertical-special.png', 'vertical-2-lines.png', 'vertical-1-line.jpg' ])
       await writeFile(join(examples, file), png('red'));
-    await setSteps([ { png: 'green.png' }, { review: good } ]);
+    await setSteps([ { png: 'green.png' }, { review: { ...good, observedSpecialTag: specialTag } } ]);
     assert.equal((await job(createService(), {
       layout: 'vertical', template: 'special', separatorColor: separatorColors.yellow,
-    })).status, 'ready');
+    }, specialTag)).status, 'ready');
     const [ generation, review ] = await readPasses();
     assert.deepEqual(attachmentNames(generation.args), [
       'background.png', 'vertical-special.png', 'vertical-2-lines.png', 'instructions.jpg',
@@ -239,6 +247,24 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.deepEqual(attachmentNames(generation.args), [ 'background.png', 'vertical-2-lines.png', 'vertical-yellow.png', 'instructions.jpg' ]);
     assert.deepEqual(attachmentNames(review.args), [ 'candidate-1.png', ...attachmentNames(generation.args) ]);
     assert.match(review.prompt, /sample 2 \(attachment 4\)/);
+  });
+
+  it('requires a nonblank special tag before starting and withholds covers with missing or incorrect badge lettering', async () => {
+    const style: ThumbnailStyle = { layout: 'vertical', template: 'special', separatorColor: separatorColors.blue };
+    const service = createService();
+    for (const tag of [ null, '   ' ]) {
+      assert.deepEqual(service.start({
+        title, date, style, specialTag: tag, acknowledge: assert.fail, background: assert.fail,
+      }), { status: 'missing-tag' });
+    }
+    await setSteps([
+      { png: 'red.png' }, { review: good },
+      { png: 'green.png' }, { review: { ...good, observedSpecialTag: 'ESPECIAL' } },
+      { png: 'blue.png' }, { review: { ...good, observedSpecialTag: specialTag.toUpperCase() } },
+    ]);
+    assert.deepEqual(await job(service, style, specialTag), { status: 'failed' });
+    assert.equal((await readPasses()).length, 6);
+    await assertClean();
   });
 
   it('uses the guide and background when all tagged references have the opposite orientation', async () => {
@@ -290,6 +316,27 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     ]);
     const service = createService();
     assert.deepEqual(await job(service), { status: 'ready', png: png('blue'), quality: 'below-target' });
+    await assertClean();
+  });
+
+  it('withholds every candidate when their layouts are flagged, even with exact text and passing scores', async () => {
+    await setSteps([
+      { png: 'red.png' }, { review: { ...good, layoutDefect: 'obscured-subject' } },
+      { png: 'green.png' }, { review: { ...good, layoutDefect: 'misaligned-text' } },
+      { png: 'blue.png' }, { review: { ...good, layoutDefect: 'misplaced-waveform' } },
+    ]);
+    assert.deepEqual(await job(createService()), { status: 'failed' });
+    assert.equal((await readPasses()).length, 6);
+    await assertClean();
+  });
+
+  it('keeps a usable fallback when a higher-scoring retry has a layout defect', async () => {
+    await setSteps([
+      { png: 'red.png' }, { review: { ...good, visualQuality: 3 } },
+      { png: 'green.png' }, { review: { ...good, layoutDefect: 'dominant-watermark' } },
+      { png: 'blue.png' }, { review: { ...good, layoutDefect: 'unrecognized' } },
+    ]);
+    assert.deepEqual(await job(createService()), { status: 'ready', png: png('red'), quality: 'below-target' });
     await assertClean();
   });
 

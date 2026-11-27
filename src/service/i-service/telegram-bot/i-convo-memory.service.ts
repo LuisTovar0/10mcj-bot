@@ -147,8 +147,9 @@ export function isVideoData(v: any): v is VideoData {
 }
 
 export interface ThumbnailDraft {
-  step: 'title' | 'date' | 'background' | 'color' | 'review';
+  step: 'title' | 'date' | 'background' | 'color' | 'tag' | 'review';
   style?: ThumbnailStyle;
+  specialTag: string | null;
   title?: string;
   date: string;
   alignment?: number;

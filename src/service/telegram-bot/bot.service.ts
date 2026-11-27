@@ -135,7 +135,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           'Para criar uma capa para YouTube, escolhe uma opção em Imagens ou usa /pt_img ou /pt_img_ai. ' +
           'Podes escrever o título no comando ou enviá-lo quando o bot o pedir. Revê a foto de fundo, o título e a data, ' +
           'altera o que precisares e carrega em CRIAR IMAGEM.\n\n' +
-          'Com /pt_img_ai, também podes escolher um modelo horizontal ou vertical, regular ou especial. Em Cor da linha, escolhe amarela ou azul, ou escreve uma cor como verde ou #33AA77. ' +
+          'Com /pt_img_ai, também podes escolher um modelo horizontal ou vertical, regular ou especial. Para o modelo especial, envia o texto da etiqueta de cada capa. Em Cor da linha, escolhe amarela ou azul, ou escreve uma cor como verde ou #33AA77. ' +
           'A próxima capa com IA começa com o modelo e a cor da última capa com IA que recebeste.\n\n' +
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
           'Para mudar o fundo, envia uma foto ou indica um ID da galeria. Também podes usar /img_choose ID durante a tarefa. ' +

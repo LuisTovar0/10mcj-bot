@@ -6,7 +6,8 @@ import type { InlineKeyboardButton, Message } from "./types/model";
 
 type MenuAction = 'menu' | 'info' | 'pt_testar' | 'pt_enviar' | 'pt_img' | 'pt_img_ai' | 'images' | 'img_add'
     | 'cancel' | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
-    | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_layout' | 'thumbnail_template'
+    | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_tag' | 'thumbnail_tag_back' | 'thumbnail_layout'
+    | 'thumbnail_template'
     | 'thumbnail_color' | 'thumbnail_blue' | 'thumbnail_yellow' | 'thumbnail_prev' | 'thumbnail_next';
 type MenuButton = InlineKeyboardButton & { callback_data: string };
 export type MenuHandler = (update: PrivateChatUpdate) => Promise<void>;
@@ -70,12 +71,13 @@ export class BotMenu {
       let edited: boolean;
       if (photo && photo.hash !== current.photoHash) {
         edited = await this.editMessage('editMessageMedia', {
-          ...target, media: { type: 'photo', media: 'attach://background', caption: text }, background: photoUpload(photo.bytes),
+          ...target, media: { type: 'photo', media: 'attach://background', caption: text, parse_mode: 'HTML' },
+          background: photoUpload(photo.bytes),
         });
       } else if (current.photoHash) {
-        edited = await this.editMessage('editMessageCaption', { ...target, caption: text });
+        edited = await this.editMessage('editMessageCaption', { ...target, caption: text, parse_mode: 'HTML' });
       } else {
-        edited = await this.editMessage('editMessageText', { ...target, text });
+        edited = await this.editMessage('editMessageText', { ...target, text, parse_mode: 'HTML' });
       }
       if (edited) {
         this.setKeyboard(chatId, current.messageId, buttons, workflow, revision, photo?.hash ?? current.photoHash);
@@ -84,7 +86,9 @@ export class BotMenu {
     }
 
     const reply = this.bot.reply(chatId).inlineKeyboard(buttons);
-    const sent: Message = await (photo ? reply.photo(photoUpload(photo.bytes), text) : reply.text(text)).then();
+    const sent: Message = await (photo
+        ? reply.photo(photoUpload(photo.bytes), text, 'HTML')
+        : reply.text(text, 'HTML')).then();
     this.setKeyboard(chatId, sent.id, buttons, workflow, revision, photo?.hash);
   }
 

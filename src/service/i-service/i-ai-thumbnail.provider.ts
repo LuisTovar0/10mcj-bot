@@ -6,6 +6,7 @@ export type ThumbnailQuality = 'unreviewed' | 'accepted' | 'below-target';
 export interface ThumbnailText {
   title: string;
   date: string;
+  specialTag: string | null;
 }
 
 export interface ThumbnailProviderRequest extends ThumbnailText {
@@ -27,5 +28,6 @@ export type ThumbnailLog = (event: string, fields: Record<string, string | numbe
 
 export interface AiThumbnailProvider {
   readonly state: ThumbnailState;
+
   generate(request: ThumbnailProviderRequest, signal: AbortSignal): Promise<ThumbnailImage | undefined>;
 }

@@ -78,7 +78,9 @@ describe('ChatGPT browser thumbnail jobs', function () {
   function job(launch: BrowserType['launch'], timeoutMs?: number) {
     const provider = new ChatGptThumbnailProvider(session, launch);
     const service = new AiThumbnailService(provider, { files: directory, temp: jobs, timeoutMs });
-    const started = service.start({ title, date, async acknowledge() {}, async background() { return png; } });
+    const started = service.start({
+      title, date, specialTag: null, async acknowledge() {}, async background() { return png; },
+    });
     assert.equal(started.status, 'started');
     return started.result;
   }
@@ -90,7 +92,8 @@ describe('ChatGPT browser thumbnail jobs', function () {
 
   it('selects the configured provider and validates only its credentials', () => {
     assert.equal(selectThumbnailProvider({ CHATGPT_SESSION_COOKIE: session }).state, 'disabled');
-    assert.equal(selectThumbnailProvider({ AI_THUMBNAIL_PROVIDER: 'chatgpt-web', CHATGPT_SESSION_COOKIE: session,
+    assert.equal(selectThumbnailProvider({
+      AI_THUMBNAIL_PROVIDER: 'chatgpt-web', CHATGPT_SESSION_COOKIE: session,
       CODEX_AUTH_JSON: 'broken', CODEX_API_KEY: 'fixture-ignored',
     }).state, 'enabled');
     assert.equal(selectThumbnailProvider({ AI_THUMBNAIL_PROVIDER: 'chatgpt-web' }).state, 'disabled');
@@ -106,7 +109,7 @@ describe('ChatGPT browser thumbnail jobs', function () {
     assert.equal(submissions.length, 1);
     assert.deepEqual(submissions[0].images, [ 'background.png', 'first.jpg', 'second.png', 'instructions.jpg' ]);
     assert.equal(submissions[0].effort, 'High');
-    assert.ok(submissions[0].prompt.includes(JSON.stringify({ title, date })));
+    assert.ok(submissions[0].prompt.includes(JSON.stringify({ title, date, specialTag: null })));
     assert.match(submissions[0].prompt, /next 2 attachments are samples/);
     assert.match(submissions[0].prompt, /instructions.jpg, is the design guide/);
     assert.match(submissions[0].prompt, /vertical separator/);

@@ -214,7 +214,11 @@ matching the template and separator color. If the matching template lacks the re
 Codex can receive one other sample in the same orientation as a color reference. The prompt
 always includes the chosen color. If the catalog has no samples in that orientation, Codex can
 use examples without an orientation prefix or work from the design guide and background.
-The chosen layout sample stays the same for review and retries.
+The chosen layout sample stays the same for review and retries. A vertical text panel can
+switch sides to keep the subject visible. Codex checks the subject, text alignment, waveform
+placement and watermark on each attempt. If it flags a layout defect, that image is ineligible
+for delivery, including as a fallback. If every reviewed attempt has a layout defect, the
+bot reports that generation failed.
 
 Keep `instructions.jpg` in the examples directory. Codex requires it as the final attachment
 for generation and review. The image tool receives the background and selected artwork.

@@ -6,20 +6,24 @@ import { filesFolder, tempFolder } from "../config/constants";
 import { defaultThumbnailStyle, type ThumbnailStyle } from "../domain/thumbnail-style";
 import ChatGptThumbnailProvider from "./chatgpt-thumbnail.provider";
 import CodexThumbnailService from "./codex-thumbnail.service";
-import type { AiThumbnailProvider, ThumbnailImage, ThumbnailState, ThumbnailText } from "./i-service/i-ai-thumbnail.provider";
+import type {
+  AiThumbnailProvider, ThumbnailImage, ThumbnailState, ThumbnailText,
+} from "./i-service/i-ai-thumbnail.provider";
 import { pngSignature, ThumbnailError, thumbnailLog } from "./thumbnail-job";
 
 const jobTimeoutMs = 8 * 60_000;
 
 interface ThumbnailRequest extends ThumbnailText {
   style?: ThumbnailStyle;
+
   acknowledge(): Promise<void>;
+
   background(): Promise<Buffer>;
 }
 
 type ThumbnailResult = ({ status: 'ready' } & ThumbnailImage) | { status: 'failed' };
 type StartResult = { status: 'started'; result: Promise<ThumbnailResult> }
-    | { status: 'busy' | Exclude<ThumbnailState, 'enabled'> };
+    | { status: 'busy' | 'missing-tag' | Exclude<ThumbnailState, 'enabled'> };
 
 interface ThumbnailOptions {
   files?: string;
@@ -51,12 +55,15 @@ export default class AiThumbnailService {
 
   start(request: ThumbnailRequest): StartResult {
     if (this.state !== 'enabled') return { status: this.state };
+    const special = request.style?.template === 'special';
+    const specialTag = special ? request.specialTag?.trim() || null : null;
+    if (special && specialTag === null) return { status: 'missing-tag' };
     if (this.running) return { status: 'busy' };
     this.running = true;
-    return { status: 'started', result: this.generate(request).finally(() => { this.running = false; }) };
+    return { status: 'started', result: this.generate(request, specialTag).finally(() => { this.running = false; }) };
   }
 
-  private async generate(request: ThumbnailRequest): Promise<ThumbnailResult> {
+  private async generate(request: ThumbnailRequest, specialTag: string | null): Promise<ThumbnailResult> {
     const started = performance.now();
     const timeoutMs = this.options.timeoutMs ?? jobTimeoutMs;
     const controller = new AbortController();
@@ -81,7 +88,7 @@ export default class AiThumbnailService {
       signal.throwIfAborted();
       stage = 'provider';
       image = await this.provider.generate({
-        title: request.title, date: request.date, style: request.style ?? defaultThumbnailStyle,
+        title: request.title, date: request.date, specialTag, style: request.style ?? defaultThumbnailStyle,
         directory, backgroundPath, ...references, log,
       }, signal);
     } catch (error) {

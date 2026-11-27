@@ -7,7 +7,9 @@ import { filesFolder } from "../../../config/constants";
 import UniqueEntityID from "../../../domain/core/unique-entity-id";
 import type SimpleUser from "../../../domain/simple-user";
 import type { ThumbnailBackground } from "../../../domain/simple-user";
-import { defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle } from "../../../domain/thumbnail-style";
+import {
+  defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
+} from "../../../domain/thumbnail-style";
 import ImageDto from "../../../dto/image.dto";
 import type AiThumbnailService from "../../ai-thumbnail.service";
 import type { ThumbnailState } from "../../i-service/i-ai-thumbnail.provider";
@@ -38,6 +40,7 @@ const draftPrompts = {
   date: 'Envia a nova data no formato DD/MM/AAAA.',
   background: 'Envia uma foto para o fundo da capa ou escreve um identificador válido da galeria.',
   color: 'Escolhe uma cor para a linha ou escreve um nome (por exemplo, verde) ou um código hexadecimal (#33AA77).',
+  tag: 'Envia o texto da etiqueta especial tal como queres que apareça na capa.',
 };
 const unavailableBackground = 'A imagem de fundo não está disponível.';
 const aiRetry = 'Não consegui criar a capa com IA. Tenta novamente daqui a pouco.';
@@ -48,14 +51,39 @@ function isThumbnailWorkflow(convo: Convo | null): convo is ThumbnailWorkflow {
 
 function backgroundLabel(source: ThumbnailBackground): string {
   switch (source.kind) {
-    case 'built-in': return 'Imagem incluída (rapaz.jpg)';
-    case 'gallery': return `Galeria (${ source.id })`;
-    case 'telegram': return 'Foto enviada no Telegram';
+    case 'built-in':
+      return 'Imagem incluída (rapaz.jpg)';
+    case 'gallery':
+      return `Galeria (${ source.id })`;
+    case 'telegram':
+      return 'Foto enviada no Telegram';
   }
 }
 
 function photoHash(photo: Buffer): string {
   return createHash('sha256').update(photo).digest('hex');
+}
+
+function splitThumbnailCaption(caption: string, italicStart?: number): string[] {
+  const pages: string[] = [];
+  const italicEnd = italicStart === undefined ? undefined : italicStart + '(vazia)'.length;
+  let start = 0;
+  while (start < caption.length) {
+    let end = start + caption.slice(start).match(/^[\s\S]{1,1024}/u)![0].length;
+    if (italicStart !== undefined && italicEnd !== undefined && italicStart < end && italicEnd > end) {
+      end = italicStart > start ? italicStart : italicEnd;
+    }
+    pages.push(caption.slice(start, end));
+    start = end;
+  }
+  return pages;
+}
+
+function thumbnailCaptionHtml(text: string, italicStart?: number): string {
+  const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  if (italicStart === undefined) return escapeHtml(text);
+  const placeholderEnd = italicStart + '(vazia)'.length;
+  return `${ escapeHtml(text.slice(0, italicStart)) }<i>${ escapeHtml(text.slice(italicStart, placeholderEnd)) }</i>${ escapeHtml(text.slice(placeholderEnd)) }`;
 }
 
 function displayDate(date: string): string {
@@ -109,11 +137,12 @@ export default class ImageCommands implements IImageCommandsService {
         await this.showReview(bot, menu, msg.chat.id, workflow, undefined, undefined, page);
       }, false);
     }
-    for (const field of [ 'title', 'date', 'background', 'color' ] as const) {
+    for (const field of [ 'title', 'date', 'background', 'color', 'tag' ] as const) {
       registerMenuAction(`thumbnail_${ field }`, async msg => {
         const workflow = await this.activeThumbnail(msg);
         if (workflow?.data.thumbnail.step !== 'review') return;
         if (field === 'color' && !workflow.data.thumbnail.style) return;
+        if (field === 'tag' && workflow.data.thumbnail.style?.template !== 'special') return;
         await this.promptForDraftField(menu, msg.chat.id, workflow, field);
       }, false);
     }
@@ -124,7 +153,10 @@ export default class ImageCommands implements IImageCommandsService {
         const style = workflow.data.thumbnail.style;
         if (!style) return;
         if (field === 'layout') style.layout = style.layout === 'vertical' ? 'horizontal' : 'vertical';
-        else style.template = style.template === 'regular' ? 'special' : 'regular';
+        else {
+          style.template = style.template === 'regular' ? 'special' : 'regular';
+          workflow.data.thumbnail.specialTag = null;
+        }
         await this.showReview(bot, menu, msg.chat.id, workflow);
       }, false);
     }
@@ -136,10 +168,13 @@ export default class ImageCommands implements IImageCommandsService {
         await this.showReview(bot, menu, msg.chat.id, workflow);
       }, false);
     }
-    for (const field of [ 'date', 'color' ] as const) {
+    for (const field of [ 'date', 'color', 'tag' ] as const) {
       registerMenuAction(`thumbnail_${ field }_back`, async msg => {
         const workflow = await this.activeThumbnail(msg);
-        if (workflow?.data.thumbnail.step === field) await this.showReview(bot, menu, msg.chat.id, workflow);
+        if (workflow?.data.thumbnail.step !== field) return;
+        const draft = workflow.data.thumbnail;
+        if (field === 'tag' && !draft.specialTag && draft.style) draft.style.template = 'regular';
+        await this.showReview(bot, menu, msg.chat.id, workflow);
       }, false);
     }
 
@@ -188,6 +223,7 @@ export default class ImageCommands implements IImageCommandsService {
     const title = prefix && alignment !== undefined ? args.slice(prefix[0].length) : args;
     if (active) {
       const draft = current.data.thumbnail;
+      draft.specialTag ??= null;
       if (alignment !== undefined) draft.alignment = alignment;
       if (title) draft.title = title;
       if (title && draft.step !== 'background') await this.showReview(bot, menu, chatId, current);
@@ -199,7 +235,11 @@ export default class ImageCommands implements IImageCommandsService {
     const date = moment.utc([ year, month - 1, day ]).format(draftDateFormat);
     const workflow: ThumbnailWorkflow = {
       command,
-      data: { thumbnail: { title: title || undefined, date, alignment, step: title ? 'review' : 'title' } },
+      data: {
+        thumbnail: {
+          title: title || undefined, date, alignment, specialTag: null, step: title ? 'review' : 'title',
+        },
+      },
     };
     await startWorkflow(this.convoService, menu, chatId, workflow,
         () => this.showDraftStep(bot, menu, chatId, workflow));
@@ -208,6 +248,7 @@ export default class ImageCommands implements IImageCommandsService {
   private async activeThumbnail(msg: PrivateChatUpdate): Promise<ThumbnailWorkflow | undefined> {
     const workflow = await this.convoService.wholeConvo(msg.chat.id);
     if (!isThumbnailWorkflow(workflow)) return;
+    workflow.data.thumbnail.specialTag ??= null;
     if (workflow.command === 'pt_img_ai') await this.listsService.ensureEditor(msg, true);
     return workflow;
   }
@@ -219,16 +260,18 @@ export default class ImageCommands implements IImageCommandsService {
   }
 
   private async promptForDraftField(menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
-                                    field: keyof typeof draftPrompts, notice?: string): Promise<void> {
+                                    field: keyof typeof draftPrompts, notice?: string, photo?: Buffer): Promise<void> {
     const prompt = notice ? `${ notice } ${ draftPrompts[field] }` : draftPrompts[field];
     workflow.data.thumbnail.step = field;
     const rows = [];
     let text = prompt;
     if (field === 'color') rows.push([ menuButton('Amarela', 'thumbnail_yellow'), menuButton('Azul', 'thumbnail_blue') ]);
     if (field === 'date') text += `\nData atual: ${ moment.utc(workflow.data.thumbnail.date, draftDateFormat, true).format(inputDateFormat) }`;
-    const back = field === 'date' || field === 'color' ? [ menuButton('Voltar à revisão', `thumbnail_${ field }_back`) ] : [];
+    const backLabel = field === 'tag' && !workflow.data.thumbnail.specialTag ? 'Usar regular' : 'Voltar à revisão';
+    const back = field === 'date' || field === 'color' || field === 'tag' ? [ menuButton(backLabel, `thumbnail_${ field }_back`) ] : [];
     rows.push([ ...back, menuButton('Cancelar tarefa', 'cancel') ]);
-    if (workflow.command === 'pt_img_ai') await menu.updateThumbnailMenu(chatId, workflow, text, rows);
+    if (workflow.command === 'pt_img_ai') await menu.updateThumbnailMenu(chatId, workflow, text, rows,
+        photo && { bytes: photo, hash: photoHash(photo) });
     else await menu.send(chatId, text, rows, workflow);
   }
 
@@ -280,6 +323,10 @@ export default class ImageCommands implements IImageCommandsService {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
     }
+    if (draft.style?.template === 'special' && !draft.specialTag) {
+      await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
+      return;
+    }
 
     const summary = [
       notice, `Título: ${ draft.title }`, `Data: ${ displayDate(draft.date) }`, `Fundo: ${ backgroundLabel(draft.background) }`,
@@ -290,21 +337,27 @@ export default class ImageCommands implements IImageCommandsService {
     ];
     const backgroundButton = menuButton('Alterar imagem', 'thumbnail_background');
     const cancelButton = menuButton('Cancelar', 'cancel');
+    let italicPlaceholderOffset: number | undefined;
     if (draft.style) {
       const { layout, template, separatorColor } = draft.style;
       const lineLabel = separatorColor === separatorColors.blue ? 'Azul'
           : separatorColor === separatorColors.yellow ? 'Amarela' : separatorColor;
-      summary.push(`Modelo: ${ layout === 'vertical' ? 'Vertical' : 'Horizontal' } · ${ template === 'regular' ? 'Regular' : 'Especial' }`,
-          `Linha separadora: ${ lineLabel }`);
+      const tagLabel = 'Etiqueta de dia especial: ';
+      summary.push(`Modelo: ${ layout === 'vertical' ? 'Vertical' : 'Horizontal' }`);
+      if (draft.specialTag === null) italicPlaceholderOffset = summary.filter(Boolean).join('\n').length + 1 + tagLabel.length;
+      summary.push(`${ tagLabel }${ draft.specialTag ?? '(vazia)' }`, `Linha separadora: ${ lineLabel }`);
       rows.push([ backgroundButton, menuButton('Cor da linha', 'thumbnail_color') ],
           [ menuButton(layout === 'vertical' ? 'Usar horizontal' : 'Usar vertical', 'thumbnail_layout'),
-            menuButton(template === 'regular' ? 'Usar especial' : 'Usar regular', 'thumbnail_template') ],
-          [ cancelButton ]);
+            menuButton(template === 'regular' ? 'Usar especial' : 'Usar regular', 'thumbnail_template') ]);
+      if (template === 'special') {
+        rows.push([ menuButton('Alterar etiqueta', 'thumbnail_tag') ]);
+      }
+      rows.push([ cancelButton ]);
     } else rows.push([ backgroundButton, cancelButton ]);
     const caption = summary.filter(Boolean).join('\n');
     const hash = photoHash(photo);
     if (workflow.command === 'pt_img_ai') {
-      const pages = caption.match(/[\s\S]{1,1024}/gu)!;
+      const pages = splitThumbnailCaption(caption, italicPlaceholderOffset);
       page = Math.max(0, Math.min(page, pages.length - 1));
       if (pages.length > 1) {
         const navigation = [];
@@ -312,7 +365,15 @@ export default class ImageCommands implements IImageCommandsService {
         if (page + 1 < pages.length) navigation.push(menuButton(`Seguinte (${ page + 2 }/${ pages.length })`, 'thumbnail_next'));
         rows.unshift(navigation);
       }
-      await menu.updateThumbnailMenu(chatId, workflow, pages[page], rows, { bytes: photo, hash });
+      const pageStart = pages.slice(0, page).reduce((length, part) => length + part.length, 0);
+      const pageEnd = pageStart + pages[page].length;
+      const pageItalicStart = italicPlaceholderOffset !== undefined
+      && italicPlaceholderOffset >= pageStart
+      && italicPlaceholderOffset + '(vazia)'.length <= pageEnd
+          ? italicPlaceholderOffset - pageStart : undefined;
+      const pageCaption = thumbnailCaptionHtml(pages[page],
+          pageItalicStart);
+      await menu.updateThumbnailMenu(chatId, workflow, pageCaption, rows, { bytes: photo, hash });
       draft.reviewPage = page;
     } else await menu.sendPhoto(chatId, photo, caption, rows, workflow);
     draft.reviewedPhotoHash = hash;
@@ -334,7 +395,7 @@ export default class ImageCommands implements IImageCommandsService {
     const chatId = msg.chat.id;
     const workflow = await this.activeThumbnail(msg);
     if (!workflow) return;
-    const { step, title, background, alignment, reviewedPhotoHash, style } = workflow.data.thumbnail;
+    const { step, title, background, alignment, reviewedPhotoHash, style, specialTag } = workflow.data.thumbnail;
     if (step !== 'review' || !title || !background) return;
 
     const photo = await this.loadBackground(bot, background);
@@ -357,10 +418,14 @@ export default class ImageCommands implements IImageCommandsService {
       }
       const confirmedStyle = { ...(style ?? defaultThumbnailStyle) };
       const job = this.aiThumbnails.start({
-        title, date, style: confirmedStyle,
+        title, date, style: confirmedStyle, specialTag,
         acknowledge: () => this.botUtils.sendMessage(chatId, 'Vou criar a capa com IA.'),
         background: async () => photo,
       });
+      if (job.status === 'missing-tag') {
+        await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
+        return;
+      }
       if (job.status !== 'started') {
         const notice = job.status === 'busy'
             ? 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.'
@@ -413,9 +478,12 @@ export default class ImageCommands implements IImageCommandsService {
 
   private aiUnavailableMessage(state: ThumbnailState): string | undefined {
     switch (state) {
-      case 'misconfigured': return 'A criação de capas com IA tem um erro de configuração.';
-      case 'api-key-unsupported': return 'Esta versão do Codex precisa de uma sessão ChatGPT para criar capas com IA.';
-      case 'disabled': return 'A criação de capas com IA está indisponível.';
+      case 'misconfigured':
+        return 'A criação de capas com IA tem um erro de configuração.';
+      case 'api-key-unsupported':
+        return 'Esta versão do Codex precisa de uma sessão ChatGPT para criar capas com IA.';
+      case 'disabled':
+        return 'A criação de capas com IA está indisponível.';
     }
   }
 
@@ -431,6 +499,12 @@ export default class ImageCommands implements IImageCommandsService {
           draft.title = input.text;
           await this.showReview(bot, menu, chatId, workflow);
         } else await this.promptForDraftField(menu, chatId, workflow, 'title');
+        break;
+      case 'tag':
+        if (input.text) {
+          draft.specialTag = input.text;
+          await this.showReview(bot, menu, chatId, workflow);
+        } else await this.promptForDraftField(menu, chatId, workflow, 'tag');
         break;
       case 'date': {
         const date = moment.utc(input.text ?? '', inputDateFormat, true);
