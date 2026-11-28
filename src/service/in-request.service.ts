@@ -1,13 +1,13 @@
 import moment from 'moment';
-import {Inject, Service} from "typedi";
+import { Inject, Service } from "typedi";
 
 import config from "../config";
 import UniqueEntityID from "../domain/core/unique-entity-id";
 import InRequest from "../domain/in-request";
-import SimpleUser, {SimpleUserProps} from "../domain/simple-user";
-import IInRequestRepo from "./i-repos/i-in-request.repo";
-import IInRequestService from "./i-service/i-in-request.service";
-import ISimpleUserService from "./i-service/i-simpleUser.service";
+import SimpleUser, { SimpleUserProps } from "../domain/simple-user";
+import IInRequestRepo from "../persistence/repos/interfaces/i-in-request.repo";
+import IInRequestService from "./interfaces/i-in-request.service";
+import ISimpleUserService from "./interfaces/i-simple-user.service";
 
 type RequestList = {
   user?: string;
@@ -27,8 +27,8 @@ type AuxRequestList = {
 export default class InRequestService implements IInRequestService {
 
   constructor(
-    @Inject(config.deps.repo.inRequest.name) private repo: IInRequestRepo,
-    @Inject(config.deps.service.simpleUser.name) private userService: ISimpleUserService
+      @Inject(config.deps.repo.inRequest.name) private repo: IInRequestRepo,
+      @Inject(config.deps.service.simpleUser.name) private userService: ISimpleUserService,
   ) {
   }
 
@@ -52,12 +52,12 @@ export default class InRequestService implements IInRequestService {
         entry.requests += 1;
       else {
         const user = await this.userService.getUserByDomainId(req.user);
-        res.push({user: {domainId: user.domainId.toString(), username: user.username}, requests: 1});
+        res.push({ user: { domainId: user.domainId.toString(), username: user.username }, requests: 1 });
       }
     }
     return res.map(v => ({
       requests: v.requests,
-      user: v.user.username
+      user: v.user.username,
     }));
   }
 

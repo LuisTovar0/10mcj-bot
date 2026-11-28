@@ -1,10 +1,10 @@
 import { Inject, Service } from "typedi";
 import config from "../../../config";
-import IBlacklistRepo from "../../i-repos/i-blacklist.repo";
-import IListRepo from "../../i-repos/i-list.repo";
-import IWhitelistRepo from "../../i-repos/i-whitelist.repo";
-import IBotUtilsService from "../../i-service/telegram-bot/i-bot-utils.service";
-import IListsService from "../../i-service/telegram-bot/i-lists-service";
+import IBlacklistRepo from "../../../persistence/repos/interfaces/i-blacklist.repo";
+import IListRepo from "../../../persistence/repos/interfaces/i-list.repo";
+import IWhitelistRepo from "../../../persistence/repos/interfaces/i-whitelist.repo";
+import IBotUtilsService from "../interfaces/i-bot-utils.service";
+import IListsService from "../interfaces/i-lists.service";
 import BotError from "../bot-error";
 import { parseTelegramUserId, privateSender, type PrivateChatUpdate } from "../telegram-user-id";
 import { Bot } from "../types/botgram";

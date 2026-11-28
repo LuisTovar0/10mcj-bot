@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { maxPhotoBytes, readRegularFile, ThumbnailError, validateThumbnailPng } from "./thumbnail-job";
+import { maxPhotoBytes, readRegularFile, ThumbnailError, validateThumbnailPng } from "../thumbnail-job";
 
 export interface CodexPass {
   directory: string;

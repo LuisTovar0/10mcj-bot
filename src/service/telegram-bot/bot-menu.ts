@@ -1,5 +1,5 @@
-import type IConvoMemoryService from "../i-service/telegram-bot/i-convo-memory.service";
-import type { Convo } from "../i-service/telegram-bot/i-convo-memory.service";
+import type IConvoMemoryService from "./interfaces/i-convo-memory.service";
+import type { Convo } from "./interfaces/i-convo-memory.service";
 import type { PrivateChatUpdate } from "./telegram-user-id";
 import type { Bot } from "./types/botgram";
 import type { InlineKeyboardButton, Message } from "./types/model";

@@ -1,15 +1,15 @@
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, parse } from "node:path";
-import { separatorColors } from "../domain/thumbnail-style";
+import { separatorColors } from "../../../domain/thumbnail-style";
 import { type CodexPass, CodexThumbnailCli } from "./codex-thumbnail-cli";
 import type {
   AiThumbnailProvider, ThumbnailImage, ThumbnailLog, ThumbnailProviderRequest, ThumbnailState, ThumbnailText,
-} from "./i-service/i-ai-thumbnail.provider";
+} from "../interfaces/i-ai-thumbnail.provider";
 import {
   matchingSampleNumbers, readRegularFile, ThumbnailError, type ThumbnailFailure, thumbnailLog, thumbnailStylePrompt,
   thumbnailTextPrompt,
-} from "./thumbnail-job";
+} from "../thumbnail-job";
 
 const maxAttempts = 3;
 // The image tool in Codex CLI 0.172.0 accepts five input files, including the background.

@@ -2,7 +2,7 @@ import { describe, it } from 'mocha';
 import * as assert from 'node:assert/strict';
 import {
   InfosForText, isAddImageData, isInfosForText, isTextData, isVideoData,
-} from "../../../src/service/i-service/telegram-bot/i-convo-memory.service";
+} from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
 
 describe('[Unit] Convo Memory general functions', () => {
 

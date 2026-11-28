@@ -1,5 +1,5 @@
-import type { PrivateChatUpdate } from "../../telegram-bot/telegram-user-id";
-import { Bot } from "../../telegram-bot/types/botgram";
+import type { PrivateChatUpdate } from "../telegram-user-id";
+import { Bot } from "../types/botgram";
 
 export default interface IListsService {
 

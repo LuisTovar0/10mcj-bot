@@ -5,22 +5,22 @@ import type { ReadStream } from "node:fs";
 import { mkdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { Container } from "typedi";
-import { filesFolder, tempFolder } from "../../../src/config/constants";
-import InRequest from "../../../src/domain/in-request";
-import SimpleUser, { type ThumbnailBackground } from "../../../src/domain/simple-user";
-import type { ThumbnailStyle } from "../../../src/domain/thumbnail-style";
-import type ImageDto from "../../../src/dto/image.dto";
-import ListLocalRepo from "../../../src/persistence/repos/local/list.local.repo";
-import type AiThumbnailService from "../../../src/service/ai-thumbnail.service";
-import type IImageEditingService from "../../../src/service/i-service/i-image-editing.service";
-import type IImageService from "../../../src/service/i-service/i-image.service";
-import type IInRequestService from "../../../src/service/i-service/i-in-request.service";
-import type ISimpleUserService from "../../../src/service/i-service/i-simpleUser.service";
-import LocalConvoMemoryService from "../../../src/service/telegram-bot/local-convo-memory.service";
-import { parseTelegramUserId } from "../../../src/service/telegram-bot/telegram-user-id";
-import { theDate } from "../../../src/service/telegram-bot/text-formatting.service";
-import type { Bot } from "../../../src/service/telegram-bot/types/botgram";
-import type { InlineKeyboardButton } from "../../../src/service/telegram-bot/types/model";
+import { filesFolder, tempFolder } from "../../../../src/config/constants";
+import InRequest from "../../../../src/domain/in-request";
+import SimpleUser, { type ThumbnailBackground } from "../../../../src/domain/simple-user";
+import type { ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
+import type ImageDto from "../../../../src/dto/image.dto";
+import ListLocalRepo from "../../../../src/persistence/repos/local/list.local.repo";
+import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
+import type IImageEditingService from "../../../../src/service/thumbnail/interfaces/i-image-editing.service";
+import type IImageService from "../../../../src/service/interfaces/i-image.service";
+import type IInRequestService from "../../../../src/service/interfaces/i-in-request.service";
+import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
+import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
+import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
+import { theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
+import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
+import type { InlineKeyboardButton } from "../../../../src/service/telegram-bot/types/model";
 
 const adminId = 9000000401;
 const editorId = 9000000402;
@@ -52,12 +52,12 @@ describe("Telegram user IDs", () => {
 });
 
 describe("Telegram permissions through Botgram", () => {
-  let config: typeof import("../../../src/config").default;
-  let BotUtilsService: typeof import("../../../src/service/telegram-bot/bot-utils.service").default;
-  let BotService: typeof import("../../../src/service/telegram-bot/bot.service").default;
-  let ListsService: typeof import("../../../src/service/telegram-bot/commands/lists.service").default;
-  let PtService: typeof import("../../../src/service/telegram-bot/commands/pt.service").default;
-  let ImageCommands: typeof import("../../../src/service/telegram-bot/commands/image.commands").default;
+  let config: typeof import("../../../../src/config").default;
+  let BotUtilsService: typeof import("../../../../src/service/telegram-bot/bot-utils.service").default;
+  let BotService: typeof import("../../../../src/service/telegram-bot/bot.service").default;
+  let ListsService: typeof import("../../../../src/service/telegram-bot/commands/lists.service").default;
+  let PtService: typeof import("../../../../src/service/telegram-bot/commands/pt.service").default;
+  let ImageCommands: typeof import("../../../../src/service/telegram-bot/commands/images/image.commands").default;
   const botgram: (token: string, options: { autodetect: boolean }) => TestBot = require("botgram");
   const testEnv = {
     RUNNING_ENV: "test", DB_TYPE: "mongodb", BOT_TOKEN: "test-token", ADMIN_CHAT_ID: String(adminId),
@@ -116,13 +116,13 @@ describe("Telegram permissions through Botgram", () => {
 
   before(async () => {
     Object.assign(process.env, testEnv);
-    config = require("../../../src/config").default;
+    config = require("../../../../src/config").default;
     originalRunningEnv = config.runningEnv;
-    BotUtilsService = require("../../../src/service/telegram-bot/bot-utils.service").default;
-    BotService = require("../../../src/service/telegram-bot/bot.service").default;
-    ListsService = require("../../../src/service/telegram-bot/commands/lists.service").default;
-    PtService = require("../../../src/service/telegram-bot/commands/pt.service").default;
-    ImageCommands = require("../../../src/service/telegram-bot/commands/image.commands").default;
+    BotUtilsService = require("../../../../src/service/telegram-bot/bot-utils.service").default;
+    BotService = require("../../../../src/service/telegram-bot/bot.service").default;
+    ListsService = require("../../../../src/service/telegram-bot/commands/lists.service").default;
+    PtService = require("../../../../src/service/telegram-bot/commands/pt.service").default;
+    ImageCommands = require("../../../../src/service/telegram-bot/commands/images/image.commands").default;
     tempFolderCreated = !!(await mkdir(tempFolder, { recursive: true }));
   });
 

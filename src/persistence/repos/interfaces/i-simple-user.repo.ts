@@ -1,6 +1,6 @@
-import type { ThumbnailBackground } from "../../domain/simple-user";
-import type { ThumbnailStyle } from "../../domain/thumbnail-style";
-import SimpleUserDataModel from "../../persistence/data-model/simple-user.data-model";
+import type { ThumbnailBackground } from "../../../domain/simple-user";
+import type { ThumbnailStyle } from "../../../domain/thumbnail-style";
+import SimpleUserDataModel from "../../data-model/simple-user.data-model";
 
 export default interface ISimpleUserRepo {
 

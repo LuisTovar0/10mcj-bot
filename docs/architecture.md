@@ -11,7 +11,12 @@ metadata, but direct execution of the current source fails on those interface im
 - `src/config/` reads environment variables and selects repository implementations.
 - `src/loaders.ts` registers dependencies with TypeDI and starts the database connection.
 - `src/service/telegram-bot/bot.service.ts` registers Botgram middleware, commands, and message handlers.
-- `src/service/telegram-bot/commands/` contains the Portuguese text/audio and image workflows and access lists.
+- `src/service/telegram-bot/commands/` contains the Portuguese text/audio workflows and access lists.
+- `src/service/telegram-bot/commands/images/` handles gallery uploads, cover drafts, and the Telegram review menu.
+- `src/service/telegram-bot/interfaces/` defines the bot's internal service contracts.
+
+Keep service contracts in the owning module's `interfaces/` directory. Shared service contracts live
+in `src/service/interfaces/`. Use lowercase, hyphen-separated names for TypeScript source and test files.
 
 Botgram receives updates through long polling. Telegram does not call the HTTP server.
 Run a single process per bot token. Conversation state lives in memory and is lost on restart.
@@ -21,8 +26,12 @@ Run a single process per bot token. Conversation state lives in memory and is lo
 MongoDB stores users, request history, access lists, image metadata, and file buffers.
 The local repository implementations are incomplete, so use MongoDB for the current application.
 `src/domain/` contains entities; `src/mappers/` translates domain, database, and DTO representations.
+Repository contracts live in `src/persistence/repos/interfaces/` alongside the adapter directories.
 
-`src/service/canvas.service.ts` generates thumbnails using the font and images in `files/`.
+`src/service/thumbnail/` contains the Canvas renderer and the AI thumbnail service.
+`src/service/thumbnail/interfaces/` defines the rendering and provider contracts.
+`src/service/thumbnail/providers/` contains the Codex CLI and ChatGPT browser implementations.
+The renderers use the assets in `files/`.
 Downloaded media is temporary and kept in `files/temp/`, which is cleared at startup.
 The Shotstack service contains an experimental video workflow using Filestack and Shotstack.
 Formatting text for Signal does not send messages to Signal.
@@ -44,9 +53,12 @@ bun run typecheck
 bun run test
 ```
 
-`bun run test` compiles the domain and service tests with `tsconfig.test.json` and runs them
-offline with Mocha. This preserves the decorator metadata used by TypeDI. Use `bun run test-services`
-for the service suite alone. The shorter `bun test` command invokes Bun's built-in test runner.
+`bun run test` rebuilds `build-test/` from `tsconfig.test.json` and runs the domain and service tests
+offline with Mocha. Compilation preserves the decorator metadata used by TypeDI. Clearing the
+compiled test directory keeps tests that moved or were deleted from running again. The Telegram and
+thumbnail tests are grouped under `test/unit/service/`.
+Use `bun run test-services` for the service suite alone. The shorter `bun test` command invokes Bun's
+built-in test runner.
 
 For the repository tests, create an ignored `.test.env` with `RUNNING_ENV=test`, `DB_TYPE=mongodb`,
 and a `MONGODB_URL` pointing to a disposable database. Run `bun run test-repos`. This command

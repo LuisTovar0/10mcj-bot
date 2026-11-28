@@ -1,4 +1,4 @@
-import { NumberOfRequestsByUser } from "../i-service/i-in-request.service";
+import { NumberOfRequestsByUser } from "../interfaces/i-in-request.service";
 import BotError from "./bot-error";
 
 interface TextInfo {

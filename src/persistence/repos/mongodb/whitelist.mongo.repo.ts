@@ -1,6 +1,6 @@
 import { Service } from "typedi";
 
-import IWhitelistRepo from "../../../service/i-repos/i-whitelist.repo";
+import IWhitelistRepo from "../interfaces/i-whitelist.repo";
 import ListMongoRepo from "./general/list.mongo.repo";
 
 @Service()

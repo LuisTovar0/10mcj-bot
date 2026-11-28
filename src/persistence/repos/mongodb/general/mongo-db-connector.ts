@@ -1,9 +1,9 @@
 import mongoose from "mongoose";
-import {Container} from "typedi";
+import { Container } from "typedi";
 
-import config, {loadEnvVar} from "../../../../config";
-import IBotUtilsService from "../../../../service/i-service/telegram-bot/i-bot-utils.service";
-import {IDbConnector} from "../../db-connector";
+import config, { loadEnvVar } from "../../../../config";
+import IBotUtilsService from "../../../../service/telegram-bot/interfaces/i-bot-utils.service";
+import { IDbConnector } from "../../db-connector";
 
 export default class MongoDbConnector implements IDbConnector {
 
@@ -40,7 +40,7 @@ export default class MongoDbConnector implements IDbConnector {
       this.dbConnected = true;
       this.connecting = false;
     } catch (e) {
-      if (!noLog) console.log(`[DB] Could not connect to MongoDB: ${e.message}\n\tWaiting 5s until next try`);
+      if (!noLog) console.log(`[DB] Could not connect to MongoDB: ${ e.message }\n\tWaiting 5s until next try`);
 
       await new Promise(r => setTimeout(r, 5000));
       await this.connectMongo();

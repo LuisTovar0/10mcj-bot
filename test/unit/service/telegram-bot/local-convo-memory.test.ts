@@ -3,8 +3,8 @@ import * as assert from "node:assert/strict";
 
 import {
   ConvoError, InfosForText, VideoData,
-} from "../../../src/service/i-service/telegram-bot/i-convo-memory.service";
-import LocalConvoMemoryService from "../../../src/service/telegram-bot/local-convo-memory.service";
+} from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
+import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 
 describe("[Unit] Local conversation memory", () => {
   const chatId = 123;

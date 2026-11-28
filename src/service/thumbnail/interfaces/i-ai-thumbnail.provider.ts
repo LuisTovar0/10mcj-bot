@@ -1,4 +1,4 @@
-import type { ThumbnailStyle } from "../../domain/thumbnail-style";
+import type { ThumbnailStyle } from "../../../domain/thumbnail-style";
 
 export type ThumbnailState = 'enabled' | 'disabled' | 'misconfigured' | 'api-key-unsupported';
 export type ThumbnailQuality = 'unreviewed' | 'accepted' | 'below-target';

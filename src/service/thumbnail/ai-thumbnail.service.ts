@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Service } from "typedi";
-import { filesFolder, tempFolder } from "../config/constants";
-import { defaultThumbnailStyle, type ThumbnailStyle } from "../domain/thumbnail-style";
-import ChatGptThumbnailProvider from "./chatgpt-thumbnail.provider";
-import CodexThumbnailService from "./codex-thumbnail.service";
+import { filesFolder, tempFolder } from "../../config/constants";
+import { defaultThumbnailStyle, type ThumbnailStyle } from "../../domain/thumbnail-style";
+import ChatGptThumbnailProvider from "./providers/chatgpt-thumbnail.provider";
+import CodexThumbnailService from "./providers/codex-thumbnail.service";
 import type {
   AiThumbnailProvider, ThumbnailImage, ThumbnailState, ThumbnailText,
-} from "./i-service/i-ai-thumbnail.provider";
+} from "./interfaces/i-ai-thumbnail.provider";
 import { pngSignature, ThumbnailError, thumbnailLog } from "./thumbnail-job";
 
 const jobTimeoutMs = 8 * 60_000;

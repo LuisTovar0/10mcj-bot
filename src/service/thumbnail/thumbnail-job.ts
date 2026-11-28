@@ -2,7 +2,7 @@ import { loadImage } from "canvas";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename } from "node:path";
-import type { ThumbnailLog, ThumbnailProviderRequest, ThumbnailText } from "./i-service/i-ai-thumbnail.provider";
+import type { ThumbnailLog, ThumbnailProviderRequest, ThumbnailText } from "./interfaces/i-ai-thumbnail.provider";
 
 export const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 export const maxPhotoBytes = 10_000_000;

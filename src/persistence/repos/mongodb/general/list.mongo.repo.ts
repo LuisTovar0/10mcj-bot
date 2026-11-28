@@ -1,5 +1,5 @@
 import { model, Schema } from "mongoose";
-import IListRepo from "../../../../service/i-repos/i-list.repo";
+import IListRepo from "../../interfaces/i-list.repo";
 import { isTelegramUserId } from "../../../../service/telegram-bot/telegram-user-id";
 
 export default abstract class ListMongoRepo implements IListRepo {

@@ -4,8 +4,8 @@ import { Container, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
 import { tempFolder } from "../../config/constants";
 import { fetchChecked } from "../fetch-checked";
-import IBotUtilsService from "../i-service/telegram-bot/i-bot-utils.service";
-import IConvoMemoryService from "../i-service/telegram-bot/i-convo-memory.service";
+import IBotUtilsService from "./interfaces/i-bot-utils.service";
+import IConvoMemoryService from "./interfaces/i-convo-memory.service";
 import { parseTelegramUserId } from "./telegram-user-id";
 import { Bot, ReplyQueue } from "./types/botgram";
 

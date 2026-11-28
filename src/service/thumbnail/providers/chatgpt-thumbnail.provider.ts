@@ -1,10 +1,13 @@
 import { imageSize } from "image-size";
 import type { BrowserType, Locator, Page } from "playwright";
-import type { AiThumbnailProvider, ThumbnailImage, ThumbnailLog, ThumbnailProviderRequest, ThumbnailState } from "./i-service/i-ai-thumbnail.provider";
+import type {
+  AiThumbnailProvider, ThumbnailImage, ThumbnailLog, ThumbnailProviderRequest, ThumbnailState,
+} from "../interfaces/i-ai-thumbnail.provider";
 import {
-  matchingSampleNumbers, maxPhotoBytes, pngSignature, readRegularFile, ThumbnailError, type ThumbnailFailure, thumbnailLog,
+  matchingSampleNumbers, maxPhotoBytes, pngSignature, readRegularFile, ThumbnailError, type ThumbnailFailure,
+  thumbnailLog,
   thumbnailStylePrompt, thumbnailTextPrompt, validateThumbnailDimensions, validateThumbnailPng,
-} from "./thumbnail-job";
+} from "../thumbnail-job";
 
 const chatGptUrl = 'https://chatgpt.com/';
 const actionTimeoutMs = 30_000;
@@ -22,7 +25,8 @@ export default class ChatGptThumbnailProvider implements AiThumbnailProvider {
   constructor(secret?: string, private readonly launch: BrowserType['launch'] = launchChromium) {
     this.cookies = parseSessionCookies(secret);
     this.state = this.cookies.length ? 'enabled' : secret?.trim() ? 'misconfigured' : 'disabled';
-    thumbnailLog('configuration', { provider: 'chatgpt-web', state: this.state,
+    thumbnailLog('configuration', {
+      provider: 'chatgpt-web', state: this.state,
       reason: this.state === 'misconfigured' ? 'invalid-session-cookie' : undefined,
     }, this.state === 'misconfigured' ? 'warn' : 'info');
   }
@@ -162,7 +166,7 @@ async function selectHighEffort(page: Page, form: Locator): Promise<void> {
   for (let adjustment = 0; adjustment < 2; adjustment++) {
     const level = (await effort.innerText()).trim();
     if (level === 'High') break;
-    if (!['Low', 'Medium', 'Extra High'].includes(level) || await power.locator('[data-locked="true"]').count())
+    if (![ 'Low', 'Medium', 'Extra High' ].includes(level) || await power.locator('[data-locked="true"]').count())
       throw new ThumbnailError('configuration', 'high-effort-unavailable');
     await power.press(level === 'Extra High' ? 'ArrowLeft' : 'ArrowRight');
     await effort.getByText(level, { exact: true }).waitFor({ state: 'hidden' });

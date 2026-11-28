@@ -4,8 +4,8 @@ import { Inject, Service } from "typedi";
 import config from "../../../config";
 import ImageDto from "../../../dto/image.dto";
 import * as imageMapper from '../../../mappers/image.mapper';
-import IFileRepo from "../../../service/i-repos/i-file-repo";
-import IImageRepo from "../../../service/i-repos/i-image.repo";
+import IFileRepo from "../interfaces/i-file.repo";
+import IImageRepo from "../interfaces/i-image.repo";
 import ImageDataModel from "../../data-model/image.data-model";
 import { MongoRepo } from "./general/mongo-repo";
 

@@ -16,11 +16,11 @@ const config = {
       } as Dep,
       imageEditing: {
         name: 'CanvasService',
-        path: './service/canvas.service',
+        path: './service/thumbnail/canvas.service',
       } as Dep,
       aiThumbnails: {
         name: 'AiThumbnailService',
-        path: './service/ai-thumbnail.service',
+        path: './service/thumbnail/ai-thumbnail.service',
       } as Dep,
       simpleUser: {
         name: 'SimpleUserService',
@@ -52,7 +52,7 @@ const config = {
       } as Dep,
       imageCommands: {
         name: 'ImageCommands',
-        path: './service/telegram-bot/commands/image.commands',
+        path: './service/telegram-bot/commands/images/image.commands',
       } as Dep,
       bot: {
         name: 'BotService',

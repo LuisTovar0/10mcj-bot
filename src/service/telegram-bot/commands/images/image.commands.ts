@@ -2,32 +2,32 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import moment from "moment";
 import { Inject, Service } from "typedi";
-import config from "../../../config";
-import { filesFolder } from "../../../config/constants";
-import UniqueEntityID from "../../../domain/core/unique-entity-id";
-import type SimpleUser from "../../../domain/simple-user";
-import type { ThumbnailBackground } from "../../../domain/simple-user";
+import config from "../../../../config";
+import { filesFolder } from "../../../../config/constants";
+import UniqueEntityID from "../../../../domain/core/unique-entity-id";
+import type SimpleUser from "../../../../domain/simple-user";
+import type { ThumbnailBackground } from "../../../../domain/simple-user";
 import {
   defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
-} from "../../../domain/thumbnail-style";
-import ImageDto from "../../../dto/image.dto";
-import type AiThumbnailService from "../../ai-thumbnail.service";
-import type { ThumbnailState } from "../../i-service/i-ai-thumbnail.provider";
-import IImageCommandsService from "../../i-service/i-image-commands.service";
-import IImageEditingService from "../../i-service/i-image-editing.service";
-import IImageService from "../../i-service/i-image.service";
-import ISimpleUserService from "../../i-service/i-simpleUser.service";
-import IBotUtilsService from "../../i-service/telegram-bot/i-bot-utils.service";
+} from "../../../../domain/thumbnail-style";
+import ImageDto from "../../../../dto/image.dto";
+import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
+import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
+import IImageCommandsService from "../../interfaces/i-image-commands.service";
+import IImageEditingService from "../../../thumbnail/interfaces/i-image-editing.service";
+import IImageService from "../../../interfaces/i-image.service";
+import ISimpleUserService from "../../../interfaces/i-simple-user.service";
+import IBotUtilsService from "../../interfaces/i-bot-utils.service";
 import IConvoMemoryService, {
   type Convo, ConvoError, type ThumbnailDraft,
-} from "../../i-service/telegram-bot/i-convo-memory.service";
-import IListsService from "../../i-service/telegram-bot/i-lists-service";
-import BotError from "../bot-error";
-import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../bot-menu";
-import type { PrivateChatUpdate } from "../telegram-user-id";
-import * as textFormatting from "../text-formatting.service";
-import { Bot, Message, ReplyQueue } from "../types/botgram";
-import { messagePhoto, messageText } from "../types/model";
+} from "../../interfaces/i-convo-memory.service";
+import IListsService from "../../interfaces/i-lists.service";
+import BotError from "../../bot-error";
+import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../../bot-menu";
+import type { PrivateChatUpdate } from "../../telegram-user-id";
+import * as textFormatting from "../../text-formatting.service";
+import { Bot, Message, ReplyQueue } from "../../types/botgram";
+import { messagePhoto, messageText } from "../../types/model";
 
 type ThumbnailCommand = 'pt_img' | 'pt_img_ai';
 type ThumbnailWorkflow = Convo & { command: ThumbnailCommand; data: { thumbnail: ThumbnailDraft } };

@@ -1,6 +1,6 @@
 import { model, Schema } from "mongoose";
 import { Service } from "typedi";
-import IFileRepo from "../../../service/i-repos/i-file-repo";
+import IFileRepo from "../interfaces/i-file.repo";
 import FileDataModel from "../../data-model/file.data-model";
 import { MongoRepo } from "./general/mongo-repo";
 

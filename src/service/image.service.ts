@@ -1,14 +1,14 @@
-import {Inject, Service} from "typedi";
+import { Inject, Service } from "typedi";
 import config from "../config";
 import ImageDto from "../dto/image.dto";
-import IImageRepo from "./i-repos/i-image.repo";
-import IImageService from "./i-service/i-image.service";
+import IImageRepo from "../persistence/repos/interfaces/i-image.repo";
+import IImageService from "./interfaces/i-image.service";
 
 @Service()
 export default class ImageService implements IImageService {
 
   constructor(
-    @Inject(config.deps.repo.image.name) private repo: IImageRepo
+      @Inject(config.deps.repo.image.name) private repo: IImageRepo,
   ) {}
 
   async save(dto: ImageDto) {

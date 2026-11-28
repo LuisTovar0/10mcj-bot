@@ -1,7 +1,7 @@
-import type { BotMenu, RegisterMenuAction } from "../telegram-bot/bot-menu";
-import type { PrivateChatUpdate } from "../telegram-bot/telegram-user-id";
-import { Bot, ReplyQueue } from "../telegram-bot/types/botgram";
-import { messagePhoto, messageText } from "../telegram-bot/types/model";
+import type { BotMenu, RegisterMenuAction } from "../bot-menu";
+import type { PrivateChatUpdate } from "../telegram-user-id";
+import { Bot, ReplyQueue } from "../types/botgram";
+import { messagePhoto, messageText } from "../types/model";
 
 export default interface IImageCommandsService {
 

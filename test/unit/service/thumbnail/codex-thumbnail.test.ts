@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, it } from "mocha";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { separatorColors, type ThumbnailStyle } from "../../../src/domain/thumbnail-style";
-import AiThumbnailService from "../../../src/service/ai-thumbnail.service";
-import CodexThumbnailService from "../../../src/service/codex-thumbnail.service";
+import { separatorColors, type ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
+import AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
+import CodexThumbnailService from "../../../../src/service/thumbnail/providers/codex-thumbnail.service";
 
 const title = 'A oração: "Confia", com fé';
 const date = '25 Novembro 2026';

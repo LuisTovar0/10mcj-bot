@@ -6,7 +6,7 @@ import { Service } from "typedi";
 import { loadEnvVar } from "../config";
 import { tempFolder } from "../config/constants";
 import { fetchChecked } from "./fetch-checked";
-import IVideoService, { VideoCreation$ } from "./i-service/i-video.service";
+import IVideoService, { VideoCreation$ } from "./interfaces/i-video.service";
 
 @Service()
 export default class ShotstackService implements IVideoService {

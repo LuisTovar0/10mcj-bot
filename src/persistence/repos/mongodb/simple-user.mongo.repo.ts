@@ -3,7 +3,7 @@ import { Service } from "typedi";
 
 import type { ThumbnailBackground } from "../../../domain/simple-user";
 import type { ThumbnailStyle } from "../../../domain/thumbnail-style";
-import ISimpleUserRepo from "../../../service/i-repos/i-simple-user.repo";
+import ISimpleUserRepo from "../interfaces/i-simple-user.repo";
 import SimpleUserDataModel from "../../data-model/simple-user.data-model";
 import { MongoRepo } from "./general/mongo-repo";
 
@@ -36,10 +36,12 @@ export default class SimpleUserMongoDb extends MongoRepo<SimpleUserDataModel> im
   }
 
   async saveThumbnailPreferences(id: number, background: ThumbnailBackground, style?: ThumbnailStyle): Promise<void> {
-    await this.schema.updateOne({ id }, { $set: {
-      lastThumbnailBackground: background,
-      ...(style && { lastAiThumbnailStyle: style }),
-    } });
+    await this.schema.updateOne({ id }, {
+      $set: {
+        lastThumbnailBackground: background,
+        ...(style && { lastAiThumbnailStyle: style }),
+      },
+    });
   }
 
 }

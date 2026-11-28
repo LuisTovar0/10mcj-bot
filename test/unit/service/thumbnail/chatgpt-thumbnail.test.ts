@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserType, chromium } from "playwright";
-import AiThumbnailService, { selectThumbnailProvider } from "../../../src/service/ai-thumbnail.service";
-import ChatGptThumbnailProvider from "../../../src/service/chatgpt-thumbnail.provider";
-import { validateThumbnailPng } from "../../../src/service/thumbnail-job";
+import AiThumbnailService, { selectThumbnailProvider } from "../../../../src/service/thumbnail/ai-thumbnail.service";
+import ChatGptThumbnailProvider from "../../../../src/service/thumbnail/providers/chatgpt-thumbnail.provider";
+import { validateThumbnailPng } from "../../../../src/service/thumbnail/thumbnail-job";
 
 const title = 'O valor da oração';
 const date = '26 novembro 2026';

@@ -2,10 +2,10 @@ import { afterEach, describe, it } from "mocha";
 import * as assert from "node:assert/strict";
 import { mock } from "node:test";
 
-import BotError from "../../../src/service/telegram-bot/bot-error";
+import BotError from "../../../../src/service/telegram-bot/bot-error";
 import {
   analyseMsgPT, getDateStr, getFullInfo, inRequestsToString, telegramSignalPT, theDate,
-} from "../../../src/service/telegram-bot/text-formatting.service";
+} from "../../../../src/service/telegram-bot/text-formatting.service";
 
 describe("[Unit] Text formatting", () => {
   describe("message parsing", () => {

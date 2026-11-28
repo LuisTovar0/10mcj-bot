@@ -1,4 +1,4 @@
-import IListRepo from "../../../service/i-repos/i-list.repo";
+import IListRepo from "../interfaces/i-list.repo";
 
 export default abstract class ListLocalRepo implements IListRepo {
 

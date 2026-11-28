@@ -1,4 +1,4 @@
-import ImageDto from "../../dto/image.dto";
+import ImageDto from "../../../dto/image.dto";
 
 export default interface IImageRepo {
 

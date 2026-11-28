@@ -2,9 +2,9 @@ import { createCanvas, loadImage } from 'canvas';
 import * as fs from "fs";
 import { describe, it } from 'mocha';
 import * as assert from 'node:assert/strict';
-import { filesFolder } from "../../../src/config/constants";
+import { filesFolder } from "../../../../src/config/constants";
 
-import CanvasService from "../../../src/service/canvas.service";
+import CanvasService from "../../../../src/service/thumbnail/canvas.service";
 
 describe('[Unit] Canvas Service', function () {
   this.timeout(20_000);

@@ -1,17 +1,17 @@
-import {Inject, Service} from "typedi";
+import { Inject, Service } from "typedi";
 
 import config from "../config";
 import SimpleUser, { SimpleUserProps, ThumbnailBackground } from "../domain/simple-user";
 import type { ThumbnailStyle } from "../domain/thumbnail-style";
 import * as mapper from '../mappers/simple-user.mapper';
-import ISimpleUserRepo from "./i-repos/i-simple-user.repo";
-import ISimpleUserService from "./i-service/i-simpleUser.service";
+import ISimpleUserRepo from "../persistence/repos/interfaces/i-simple-user.repo";
+import ISimpleUserService from "./interfaces/i-simple-user.service";
 
 @Service()
 export default class SimpleUserService implements ISimpleUserService {
 
   constructor(
-    @Inject(config.deps.repo.simpleUser.name) private repo: ISimpleUserRepo
+      @Inject(config.deps.repo.simpleUser.name) private repo: ISimpleUserRepo,
   ) {
   }
 
@@ -26,13 +26,13 @@ export default class SimpleUserService implements ISimpleUserService {
       if (!persistedDataModel) throw new Error(`Could not save user.`);
       return mapper.dataModelToDomain(persistedDataModel);
     }
-    throw new Error(`User ${props.id}@${props.username} has been added already.`);
+    throw new Error(`User ${ props.id }@${ props.username } has been added already.`);
   }
 
   async getUserByDomainId(domainId: string): Promise<SimpleUser> {
     const dataModel = await this.repo.getByDomainId(domainId);
     if (!dataModel)
-      throw new Error(`User with domain ID ${domainId} doesn't exist.`);
+      throw new Error(`User with domain ID ${ domainId } doesn't exist.`);
     else
       return mapper.dataModelToDomain(dataModel);
   }
@@ -40,7 +40,7 @@ export default class SimpleUserService implements ISimpleUserService {
   async getUserById(id: number): Promise<SimpleUser> {
     const dataModel = await this.repo.getById(id);
     if (!dataModel)
-      throw new Error(`User with ID ${id} doesn't exist.`);
+      throw new Error(`User with ID ${ id } doesn't exist.`);
     else
       return mapper.dataModelToDomain(dataModel);
   }
@@ -48,7 +48,7 @@ export default class SimpleUserService implements ISimpleUserService {
   async getByUsername(username: string) {
     const dataModel = await this.repo.getByUsername(username);
     if (!dataModel)
-      throw new Error(`User with username ${username} doesn't exist.`);
+      throw new Error(`User with username ${ username } doesn't exist.`);
     else
       return mapper.dataModelToDomain(dataModel);
   }
