@@ -1,12 +1,15 @@
-# Only application source, dependency manifests, and checked-in media enter the build context.
+# Allow application and test sources, dependency manifests, and checked-in media.
 **
 !Dockerfile
 !.dockerignore
 !package.json
 !bun.lock
 !tsconfig.json
+!tsconfig.test.json
 !src/
 !src/**
+!test/
+!test/**
 !files/
 !files/legacy-thumbnail-pieces/Rockwell-Bold.ttf
 !files/animation.mp4

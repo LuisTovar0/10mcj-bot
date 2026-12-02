@@ -48,8 +48,16 @@ These image routes have no authentication, so the Fly deployment keeps the serve
 
 ## Builds and tests
 
-Install FFmpeg and ffprobe for the video tests, then install dependencies and the headless Chromium used by the browser
-provider tests.
+GitHub Actions runs the typecheck and the domain and service suites in the Docker `test` target.
+The target uses the same Bun, FFmpeg and Chromium setup as the production image.
+Run the same checks locally with Docker:
+
+```sh
+docker build --target test .
+```
+
+For host runs, install FFmpeg and ffprobe for the video tests, then install dependencies and the
+headless Chromium used by the browser provider tests.
 
 ```sh
 bun install --frozen-lockfile

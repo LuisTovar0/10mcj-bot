@@ -73,6 +73,13 @@ COPY --from=build --chown=bun:bun /app/src ./src
 COPY --chown=bun:bun tsconfig.json ./
 CMD ["bun", "--watch", "build/app.js"]
 
+FROM development AS test
+
+ENV NODE_ENV=test RUNNING_ENV=test
+COPY --chown=bun:bun tsconfig.test.json ./
+COPY --chown=bun:bun test ./test
+RUN bun run typecheck && bun run test
+
 FROM runtime AS production
 
 RUN test "$(id -u)" -ne 0 \

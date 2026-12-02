@@ -44,9 +44,9 @@ restarts. Compilation errors are reported in the logs and the last successful bu
 Media changes are synced too. Changes to dependency manifests, TypeScript configuration,
 the Dockerfile, or `.dockerignore` rebuild the image and recreate the bot container. Changes
 to Compose configuration or `.env` require restarting the command. Press Ctrl+C to stop the stack.
-Without watch mode, rerun `docker compose up --build -d --wait` after changes. The development build
-does not run the unit suite or the production image's smoke checks. Run `bun run test` separately
-when needed; a default production image build still runs its smoke checks.
+Without watch mode, rerun `docker compose up --build -d --wait` after changes.
+Run `docker build --target test .` to run the same checks as GitHub Actions.
+A default production build runs its smoke checks.
 
 Useful lifecycle commands:
 
