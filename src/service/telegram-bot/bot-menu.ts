@@ -7,7 +7,7 @@ import type { InlineKeyboardButton, Message } from "./types/model";
 type MenuAction = 'menu' | 'info' | 'pt_testar' | 'pt_enviar' | 'pt_img' | 'pt_img_ai' | 'images' | 'img_add'
     | 'cancel' | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
     | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_tag' | 'thumbnail_tag_back' | 'thumbnail_layout'
-    | 'thumbnail_template'
+    | 'thumbnail_template' | 'video'
     | 'thumbnail_color' | 'thumbnail_blue' | 'thumbnail_yellow' | 'thumbnail_prev' | 'thumbnail_next';
 type MenuButton = InlineKeyboardButton & { callback_data: string };
 export type MenuHandler = (update: PrivateChatUpdate) => Promise<void>;

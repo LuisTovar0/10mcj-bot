@@ -1,12 +1,12 @@
-import {Observable} from "rxjs";
+export type VideoInput = 'audio' | 'photo';
 
-export interface VideoCreation$ {
-  type: 'message' | 'video';
-  content: string;
+export class VideoInputError extends Error {
+  constructor(readonly input: VideoInput, message: string) {
+    super(message);
+  }
 }
 
 export default interface IVideoService {
-
-  createVideo(image: string): Observable<VideoCreation$>;
-
+  /** Resolves with the decoded audio duration in seconds. */
+  createVideo(audio: string, image: string, output: string, signal: AbortSignal): Promise<number>;
 }

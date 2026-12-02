@@ -136,9 +136,15 @@ The bot requires these settings at startup:
 | `DB_TYPE`       | Use `mongodb`.                                                                    |
 | `PORT`          | HTTP port inside the container. Defaults to `15000`.                              |
 
-`CHANNEL` enables the optional channel publishing command. `FILESTACK_API_KEY` and
-`SHOTSTACK_API_KEY` are only needed for the experimental video workflow. Keep credentials in local
+`CHANNEL` enables the optional channel publishing command. Keep credentials in local
 ignored env files or the deployment platform's secret store, never in the image or source control.
+
+## Video rendering
+
+The runtime image installs Debian's `ffmpeg` package, which includes `ffprobe`, and copies
+`files/animation.mp4`. For a host installation, put both executables on `PATH` and run the bot from
+the repository root with write access to `files/temp/`. The bot renders one video at a time
+and removes each job directory after delivery, cancellation, timeout, or failure.
 
 ## AI thumbnail credentials
 

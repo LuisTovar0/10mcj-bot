@@ -25,7 +25,7 @@ export default class BotUtilsService implements IBotUtilsService {
     this.adminChatId = adminChatId;
   }
 
-  async apiMethod(method: string, params: Record<string, string | number> | FormData): Promise<void> {
+  async apiMethod(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<void> {
     const url = new URL(`${ this.methodsUrl }/${ method }`);
     let options: RequestInit | undefined;
     if (params instanceof FormData) {
@@ -33,7 +33,7 @@ export default class BotUtilsService implements IBotUtilsService {
     } else {
       for (const [ key, value ] of Object.entries(params)) url.searchParams.set(key, String(value));
     }
-    const response = await fetchChecked(url, `Telegram ${ method }`, options);
+    const response = await fetchChecked(url, `Telegram ${ method }`, { ...options, signal });
     const result = await response.json() as { ok: boolean };
     if (!result.ok) throw new Error(`Telegram ${ method } was rejected.`);
     console.log(`posted: /${ method }`);

@@ -2,8 +2,9 @@ import { after, afterEach, before, beforeEach, describe, it } from "mocha";
 import moment from "moment";
 import assert from "node:assert/strict";
 import type { ReadStream } from "node:fs";
-import { mkdir, readFile, rm, rmdir, stat } from "node:fs/promises";
-import { setImmediate } from "node:timers/promises";
+import { mkdir, readFile, rm, rmdir, stat, truncate, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { Container } from "typedi";
 import { filesFolder, tempFolder } from "../../../../src/config/constants";
 import InRequest from "../../../../src/domain/in-request";
@@ -11,6 +12,7 @@ import SimpleUser, { type ThumbnailBackground } from "../../../../src/domain/sim
 import type { ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
 import type ImageDto from "../../../../src/dto/image.dto";
 import ListLocalRepo from "../../../../src/persistence/repos/local/list.local.repo";
+import IVideoService, { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
 import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
 import type IImageEditingService from "../../../../src/legacy/static-thumbnail/i-image-editing.service";
 import type IImageService from "../../../../src/legacy/gallery/i-image.service";
@@ -90,6 +92,8 @@ describe("Telegram permissions through Botgram", () => {
   let reviewPhotos: { chatId: number; photo: Buffer; caption?: string }[];
   let thumbnails: { title: string; date: string; photo: Buffer; offset?: number }[];
   let failGeneration: boolean;
+  let renderer: IVideoService;
+  let videoOutput: string | undefined;
   let failUpload: boolean;
   let ai: Pick<AiThumbnailService, 'state' | 'start'>;
   let aiRequests: Parameters<AiThumbnailService['start']>[0][];
@@ -160,6 +164,16 @@ describe("Telegram permissions through Botgram", () => {
     reviewPhotos = [];
     thumbnails = [];
     failGeneration = false;
+    videoOutput = undefined;
+    renderer = {
+      async createVideo(audio, image, output) {
+        videoOutput = output;
+        assert.equal(await readFile(audio, 'utf8'), 'audio bytes');
+        assert.equal(await readFile(image, 'utf8'), 'photo bytes');
+        await writeFile(output, 'test video');
+        return 12.345;
+      },
+    };
     failUpload = false;
     aiRequests = [];
     legacyBackgrounds = new Map();
@@ -308,6 +322,13 @@ describe("Telegram permissions through Botgram", () => {
     mockFetch(async request => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.telegram.org");
+      if (url.pathname.endsWith('/getFile')) {
+        const id = (await request.formData()).get('file_id');
+        downloadedFiles.push(String(id));
+        if (unavailableFiles.has(String(id))) return Response.json({ ok: false }, { status: 400 });
+        return Response.json({ ok: true, result: { file_path: id } });
+      }
+      if (url.pathname.startsWith('/file/')) return new Response(url.pathname.split('/').at(-1) + ' bytes');
       assert.equal(request.method, "POST");
       telegramMethods.push(url.pathname.split("/").at(-1)!);
       telegramUploads.push(await request.formData());
@@ -315,7 +336,7 @@ describe("Telegram permissions through Botgram", () => {
       return Response.json({ ok: !failUpload });
     });
 
-    new BotService(requests, botUtils, memory, lists, pt, images).registerCommands(bot);
+    new BotService(requests, botUtils, memory, lists, pt, images, renderer).registerCommands(bot);
   });
 
   afterEach(async () => {
@@ -361,6 +382,186 @@ describe("Telegram permissions through Botgram", () => {
     assert.ok(Buffer.byteLength(data) <= 64);
     return { data, messageId: keyboardMessageId };
   }
+
+  async function eventually(check: () => boolean | Promise<boolean>) {
+    const deadline = Date.now() + 1500;
+    while (!await check()) {
+      assert.ok(Date.now() < deadline, 'Timed out waiting for the background video job');
+      await delay(5);
+    }
+  }
+
+  async function videoCleaned() {
+    return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
+  }
+
+  it("collects video file IDs in order through the editor menu and delivers a streaming MP4 privately", async () => {
+    await send(visitorId, '/menu');
+    assert.ok(keyboard?.flat().every(key => key.text !== 'Criar vídeo'));
+    await send(visitorId, '/video');
+    assert.equal(await memory.exists(visitorId), false);
+    await whitelist.add(editorId);
+    await send(editorId, '/menu');
+    await press(editorId, button('Criar vídeo'));
+    await send(editorId, photo);
+    assert.match(replies.at(-1)!, /Envia o ficheiro de áudio/);
+    await send(editorId, audio);
+    for (const input of [ 'texto', audio, { voice: { file_id: 'voice', duration: 7 } }, { dice: { value: 3 } } ]) {
+      const before = replies.length;
+      await send(editorId, input);
+      assert.equal(replies.length, before + 1);
+      assert.match(replies.at(-1)!, /Agora envia a foto/);
+    }
+    assert.deepEqual(await memory.getData(editorId), { video: { audio: 'audio' } });
+    assert.deepEqual(downloadedFiles, []);
+    await send(editorId, photo);
+    await eventually(videoCleaned);
+    assert.equal(await memory.exists(editorId), false);
+    assert.deepEqual(downloadedFiles, [ 'audio', 'photo' ]);
+    assert.deepEqual(telegramMethods, [ 'sendVideo' ]);
+    assert.equal(telegramUploads[0].get('chat_id'), String(editorId));
+    assert.equal(telegramUploads[0].get('supports_streaming'), 'true');
+    assert.deepEqual([ 'width', 'height', 'duration' ].map(k => telegramUploads[0].get(k)), [ '1280', '720', '12' ]);
+    const file = telegramUploads[0].get('video') as File;
+    assert.equal(file.type, 'video/mp4');
+    assert.equal(file.name, 'meditacao.mp4');
+    assert.equal(await file.text(), 'test video');
+  });
+
+  it("keeps a busy editor's draft and cancels the running render before delivery", async () => {
+    await whitelist.add(editorId);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const create = renderer.createVideo;
+    let running: AbortSignal | undefined;
+    renderer.createVideo = async (...args) => {
+      const seconds = await create(...args);
+      running = args[3];
+      await waiting;
+      return seconds;
+    };
+    for (const id of [ adminId, editorId ]) {
+      await send(id, '/video');
+      await send(id, audio);
+      await send(id, photo);
+    }
+    await eventually(() => !!running);
+    assert.match(replies.at(-1)!, /outro vídeo.*\/video/);
+    assert.deepEqual(await memory.getData(editorId), { video: { audio: 'audio', photo: 'photo' } });
+    await send(adminId, '/cancel');
+    assert.ok(running?.aborted);
+    await send(adminId, '/pt_testar');
+    release();
+    await eventually(videoCleaned);
+    assert.deepEqual(telegramMethods, []);
+    assert.equal(await memory.getCommand(adminId), 'pt_testar');
+    renderer.createVideo = create;
+    await send(editorId, '/video');
+    await eventually(() => telegramUploads.length === 1);
+    await eventually(videoCleaned);
+    assert.equal(telegramUploads[0].get('chat_id'), String(editorId));
+  });
+
+  it("rechecks the editor grant before sending a finished video", async () => {
+    await whitelist.add(editorId);
+    const create = renderer.createVideo;
+    renderer.createVideo = async (...args) => {
+      const seconds = await create(...args);
+      await whitelist.remove(editorId);
+      return seconds;
+    };
+    await send(editorId, '/video');
+    await send(editorId, audio);
+    await send(editorId, photo);
+    await eventually(videoCleaned);
+    assert.deepEqual(telegramMethods, []);
+    assert.match(replies.at(-1)!, /permissão/);
+    assert.equal(await memory.exists(editorId), false);
+  });
+
+  it("enforces the download limit when Telegram omits the size in the update", async () => {
+    const limit = 20 * 1024 ** 2;
+    let sizeReported = true;
+    let downloadCount = 0;
+    mockFetch(async request => {
+      if (request.url.endsWith('/getFile')) {
+        return Response.json({
+          ok: true, result: { file_path: 'audio', file_size: sizeReported ? limit + 1 : undefined },
+        });
+      }
+      downloadCount++;
+      return new Response(new Uint8Array(limit + 1));
+    });
+    await send(adminId, '/video');
+    await send(adminId, audio);
+    await send(adminId, photo);
+    await eventually(() => replies.at(-1)!.includes('20 MB'));
+    assert.equal(downloadCount, 0);
+    sizeReported = false;
+    await send(adminId, audio);
+    await eventually(() => replies.at(-1)!.includes('20 MB'));
+    assert.equal(downloadCount, 1);
+    assert.deepEqual(await memory.getData(adminId), { video: { photo: 'photo' } });
+    assert.equal(videoOutput, undefined);
+  });
+
+  it("checks input sizes, asks for the unreadable file again and keeps the accepted input", async () => {
+    await send(adminId, '/video');
+    await send(adminId, { audio: { ...audio.audio, file_size: 20 * 1024 ** 2 + 1 } });
+    assert.match(replies.at(-1)!, /áudio excede 20 MB/);
+    await send(adminId, audio);
+    await send(adminId, { photo: [ { ...photo.photo[0], file_size: 20 * 1024 ** 2 + 1 } ] });
+    assert.match(replies.at(-1)!, /foto excede 20 MB/);
+    assert.deepEqual(downloadedFiles, []);
+    unavailableFiles.add('photo');
+    await send(adminId, photo);
+    await eventually(() => replies.at(-1)!.includes('obter a foto'));
+    assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio' } });
+    unavailableFiles.clear();
+    const create = renderer.createVideo;
+    renderer.createVideo = async (...args) => {
+      await create(...args);
+      throw new VideoInputError('audio', 'Envia um áudio mais longo.');
+    };
+    await send(adminId, photo);
+    await eventually(() => replies.at(-1)!.includes('mais longo'));
+    assert.ok(await videoCleaned());
+    assert.deepEqual(await memory.getData(adminId), { video: { photo: 'photo' } });
+    renderer.createVideo = create;
+    await send(adminId, audio);
+    await eventually(() => telegramUploads.length === 1);
+    await eventually(videoCleaned);
+  });
+
+  it("checks the output size and cleans partial files after a render or upload failure", async () => {
+    const create = renderer.createVideo;
+    renderer.createVideo = async (...args) => {
+      const seconds = await create(...args);
+      await truncate(args[2], 50 * 1024 ** 2 + 1);
+      return seconds;
+    };
+    await send(adminId, '/video');
+    await send(adminId, audio);
+    await send(adminId, photo);
+    await eventually(() => replies.at(-1)!.includes('50 MB'));
+    assert.ok(await videoCleaned());
+    assert.deepEqual(telegramMethods, []);
+    assert.deepEqual(await memory.getData(adminId), { video: { photo: 'photo' } });
+    renderer.createVideo = async (...args) => {
+      await create(...args);
+      throw new Error('test render failure');
+    };
+    await send(adminId, audio);
+    await eventually(() => replies.at(-1)!.includes('tentar novamente'));
+    assert.ok(await videoCleaned());
+    renderer.createVideo = create;
+    failUpload = true;
+    await send(adminId, '/video');
+    await eventually(() => replies.at(-1)!.includes('tentar novamente'));
+    assert.ok(await videoCleaned());
+    assert.deepEqual(telegramMethods, [ 'sendVideo' ]);
+    assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
+  });
 
   it("asks for a title from the standard menu and generates only after confirmation", async () => {
     await send(visitorId, "/start");

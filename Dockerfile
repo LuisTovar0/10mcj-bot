@@ -46,6 +46,7 @@ ENV NODE_ENV=production \
 COPY --from=production-dependencies --chown=bun:bun /app/node_modules ./node_modules
 
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && bun --no-env-file node_modules/playwright/cli.js install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 
@@ -81,4 +82,9 @@ RUN test "$(id -u)" -ne 0 \
 RUN bun --no-env-file -e 'const { chromium } = require("playwright"); const browser = await chromium.launch({ headless: true }); try { await (await browser.newPage()).goto("about:blank"); } finally { await browser.close(); }'
 
 # Exercise the native addon and media assets with only production dependencies.
+RUN ffmpeg -v error -f lavfi -i sine=frequency=220 -t 11 files/temp/smoke.wav \
+    && bun --no-env-file -r reflect-metadata -e 'const Renderer = require("./build/service/ffmpeg.service").default; await new Renderer().createVideo("files/temp/smoke.wav", "files/rapaz.jpg", "files/temp/smoke.mp4", AbortSignal.timeout(60000));' \
+    && ffprobe -v error -show_entries stream=codec_name files/temp/smoke.mp4 \
+    && rm files/temp/smoke.wav files/temp/smoke.mp4
+
 RUN bun --no-env-file -e 'require("reflect-metadata"); const fs = require("node:fs"); const CanvasService = require("./build/legacy/static-thumbnail/canvas.service").default; const image = await new CanvasService().generate(fs.readFileSync("files/rapaz.jpg"), "17 Novembro 2026", "10 Minutes with Jesus"); if (image.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Thumbnail smoke test failed"); console.log("Production thumbnail smoke test passed");'

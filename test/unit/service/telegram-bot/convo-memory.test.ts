@@ -1,7 +1,7 @@
 import { describe, it } from 'mocha';
 import * as assert from 'node:assert/strict';
 import {
-  InfosForText, isAddImageData, isInfosForText, isTextData, isVideoData,
+  InfosForText, isAddImageData, isInfosForText, isTextData,
 } from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
 
 describe('[Unit] Convo Memory general functions', () => {
@@ -115,37 +115,6 @@ describe('[Unit] Convo Memory general functions', () => {
         assert.equal(isAddImageData({ name }), false, `name=${ JSON.stringify(name) }`);
         assert.equal(isAddImageData({ name, image: Buffer.from([ 1 ]) }), false, `name=${ JSON.stringify(name) }`);
       }
-    });
-  });
-
-  describe('isVideoData', () => {
-    const video = { audio: false, image: Buffer.from([ 1, 2, 3 ]), text: 'Title' };
-
-    it('accepts either audio state and empty text', () => {
-      assert.equal(isVideoData(video), true);
-      assert.equal(isVideoData({ ...video, audio: true, text: '' }), true);
-    });
-
-    it('rejects absent data', () => {
-      assert.equal(isVideoData(undefined), false);
-      assert.equal(isVideoData(null), false);
-    });
-
-    for (const field of [ 'audio', 'image', 'text' ] as const) {
-      it(`rejects a missing ${ field }`, () => {
-        assert.equal(isVideoData({ ...video, [field]: undefined }), false);
-      });
-    }
-
-    it('requires an actual Buffer for the image', () => {
-      for (const image of [ null, 'image', [ 1, 2, 3 ], { type: 'Buffer', data: [ 1, 2, 3 ] } ]) {
-        assert.equal(isVideoData({ ...video, image }), false, `image=${ JSON.stringify(image) }`);
-      }
-    });
-
-    it('rejects non-boolean audio and non-string text', () => {
-      assert.equal(isVideoData({ ...video, audio: 'false' }), false);
-      assert.equal(isVideoData({ ...video, text: { descr1: 'Title' } }), false);
     });
   });
 

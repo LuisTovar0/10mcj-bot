@@ -2,6 +2,8 @@ import { Inject, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
 import IImageCommandsService from "./interfaces/i-image-commands.service";
 import IInRequestService from "../interfaces/i-in-request.service";
+import IVideoService from "../interfaces/i-video.service";
+import { VideoCommands } from "./commands/video.commands";
 import IBotService from "./interfaces/i-bot.service";
 import IBotUtilsService from "./interfaces/i-bot-utils.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
@@ -19,6 +21,7 @@ const botgram = require("botgram");
 export default class BotService implements IBotService {
 
   private readonly pendingByChat = new Map<number, Promise<void>>();
+  private readonly videos: VideoCommands;
 
   constructor(
       @Inject(config.deps.service.inRequest.name) private inRequestService: IInRequestService,
@@ -27,7 +30,9 @@ export default class BotService implements IBotService {
       @Inject(config.deps.service.lists.name) private listsService: IListsService,
       @Inject(config.deps.service.pt.name) private pt: IPtService,
       @Inject(config.deps.service.imageCommands.name) private imageCommands: IImageCommandsService,
+      @Inject(config.deps.service.video.name) renderer: IVideoService,
   ) {
+    this.videos = new VideoCommands(convoService, listsService, botUtils, renderer, (id, work) => this.inChat(id, work));
   }
 
   token = loadEnvVar('botToken');
@@ -39,6 +44,8 @@ export default class BotService implements IBotService {
   }
 
   registerCommands(bot: Bot): void {
+    // Let active drafts prompt for newer media types that Botgram does not recognize.
+    bot.options.ignoreUnknown = false;
     const menu = new BotMenu(bot);
     const processUpdate = bot.processUpdate.bind(bot);
     bot.processUpdate = update => {
@@ -95,14 +102,16 @@ export default class BotService implements IBotService {
     this.pt.registerCommands(menu, registerMenuAction);
     this.listsService.registerCommands(bot);
     this.imageCommands.registerCommands(bot, menu, registerMenuAction);
+    this.videos.register(menu, registerMenuAction);
 
     const menuKeyboard = async (update: PrivateChatUpdate) => {
       const rows = [
         [ menuButton('Pré-visualizar meditação', 'pt_testar') ],
         [ menuButton('Criar capa para YouTube', 'pt_img') ],
       ];
-      if (this.pt.isPtCommand('pt_enviar') && await this.listsService.canEdit(update)) {
-        rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
+      if (await this.listsService.canEdit(update)) {
+        rows.push([ menuButton('Criar vídeo', 'video') ]);
+        if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
       }
       rows.push([ menuButton('Imagens', 'images'), menuButton('Ajuda', 'info') ]);
       return rows;
@@ -140,6 +149,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
           'Para mudar o fundo, envia uma foto ou indica um ID da galeria. Também podes usar /img_choose ID durante a tarefa. ' +
           'O bot volta a sugerir o fundo da última capa que recebeste. Usa /chosen_img para veres o fundo predefinido.\n\n' +
+          'Para criar um vídeo, escolhe Criar vídeo ou usa /video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
           'Usa /menu para veres as opções e /cancel para cancelares uma tarefa.\n\n' +
           'O bot regista a tua atividade para contar as interações. Para ajuda, fala com @tovawr.',
           [ [ menuButton('Voltar ao menu', 'menu') ] ],
@@ -182,6 +192,10 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
     //#endregion
 
     //#region message treatment
+    bot.all(async (msg, _reply, next) => {
+      if (!await this.videos.handleInput(msg, menu)) return next();
+    });
+
     bot.audio(async (msg, reply) => {
       const chatId = msg.chat.id;
       const exists = await this.convoService.exists(chatId);
@@ -244,6 +258,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
   }
 
   private async cancelWorkflow(chatId: number, menu: BotMenu): Promise<void> {
+    this.videos.cancel(chatId);
     const active = await this.convoService.exists(chatId);
     await this.botUtils.deleteUserData(chatId);
     await menu.send(chatId, active ? 'Tarefa cancelada.' : 'Não tens nenhuma tarefa em curso.', [ [ menuButton('Voltar ao menu', 'menu') ] ]);
@@ -259,12 +274,14 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
 
     // Botgram dispatches messages and callback queries independently.
     const chatId = update.chat.id;
-    const pending = (this.pendingByChat.get(chatId) ?? Promise.resolve()).then(async () => {
+    await this.inChat(chatId, async () => {
       try {
         if (checkButton && !checkButton()) return;
         const admission = await this.listsService.admission(sender.id);
-        if (admission !== 'allowed' && await this.convoService.exists(chatId))
+        if (admission !== 'allowed' && await this.convoService.exists(chatId)) {
+          this.videos.cancel(chatId);
           await this.botUtils.deleteUserData(chatId);
+        }
         if (admission === 'blocked') {
           reply.text(`You're blacklisted \u{1F620}`);
           return;
@@ -292,8 +309,12 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
         await menu.retireEndedWorkflow(chatId, this.convoService);
       }
     });
-    this.pendingByChat.set(chatId, pending);
+  }
 
+  private async inChat(chatId: number, work: () => Promise<void>): Promise<void> {
+    const previous = this.pendingByChat.get(chatId) ?? Promise.resolve();
+    const pending = previous.then(work, work);
+    this.pendingByChat.set(chatId, pending);
     try {
       await pending;
     } finally {

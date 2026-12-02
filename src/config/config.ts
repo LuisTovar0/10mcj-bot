@@ -47,8 +47,8 @@ const config = {
         path: './service/telegram-bot/commands/pt.service',
       } as Dep,
       video: {
-        name: 'ShotstackService',
-        path: './service/shotstack.service',
+        name: 'FfmpegService',
+        path: './service/ffmpeg.service',
       } as Dep,
       imageCommands: {
         name: 'ImageCommands',

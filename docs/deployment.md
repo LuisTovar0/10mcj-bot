@@ -34,7 +34,7 @@ The gallery is publicly accessible at `https://10mcj-bot.fly.dev/images`.
 
 `fly.toml` sets `NODE_ENV=production`, `RUNNING_ENV=production`, `DB_TYPE=mongodb`, and
 `PORT=15000`. Store `BOT_TOKEN`, `ADMIN_CHAT_ID`, and `MONGODB_URL` as Fly secrets.
-The experimental video flow additionally needs `FILESTACK_API_KEY` and `SHOTSTACK_API_KEY`.
+The runtime image includes FFmpeg, ffprobe and the animation used to render videos locally.
 
 For AI thumbnails, use the default Codex provider as described in the
 [Docker guide](docker.md#ai-thumbnail-credentials). The `chatgpt-web` provider currently does not

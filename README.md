@@ -1,7 +1,7 @@
 # 10 McJ bot
 
 A Telegram bot for sharing Portuguese [10 Minutes with Jesus](https://10minuteswithjesus.org/) meditations.
-It prepares captioned audio for Telegram, formats text for Signal, and creates cover images.
+It prepares captioned audio for Telegram, formats text for Signal, and creates cover images and meditation videos.
 
 ## Using the Telegram bot
 
@@ -35,6 +35,14 @@ If that background is unavailable, it tries your previous gallery choice and the
 the background of an active draft.
 
 </details>
+
+### Create a meditation video
+
+In a private chat, the admin and approved editors can choose **Criar vídeo** from the main menu
+or use `/video`. Send the meditation as a Telegram audio file, then send a photo. The bot returns
+a playable MP4 in the same chat. Use audio longer than the 10.53-second intro. Each input can be up
+to 20 MB, and the finished video can be up to 50 MB. If another video is rendering, use `/video`
+to retry with the saved inputs. Use `/cancel` to stop before upload begins.
 
 ### Editor and admin permissions
 

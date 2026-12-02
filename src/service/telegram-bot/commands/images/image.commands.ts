@@ -55,17 +55,6 @@ export default class ImageCommands implements IImageCommandsService {
 
     this.thumbnails.registerCommands(bot, menu, registerMenuAction);
 
-    bot.command('video', async (msg, reply) => {
-      await this.listsService.ensureEditor(msg);
-      const chatId = msg.chat.id;
-      const existingConvo = await this.convoService.wholeConvo(chatId);
-      if (existingConvo) {
-        reply.text(`You were using the ${ existingConvo.command } command. Wanna /cancel?`);
-        return;
-      }
-
-      reply.text('OK! agora um texto para o vídeo, e uma imagem');
-    });
   }
 
   handleOtherInput(bot: Bot, msg: PrivateChatUpdate, menu: BotMenu): Promise<boolean> {
@@ -82,27 +71,18 @@ export default class ImageCommands implements IImageCommandsService {
     else await menu.prompt(chatId, await this.convoService.wholeConvo(chatId), 'Foto recebida. Agora envia o identificador.');
   }
 
-  async videoHandlePhoto(chatId: number, reply: ReplyQueue, imgBuffer: Buffer) {
-    await this.convoService.setVideoImage(chatId, imgBuffer)
-    || (() => {throw new BotError('Image could not be saved to the DB');})();
-    //todo
-  }
-
   async handlePhoto(bot: Bot, msg: messagePhoto, reply: ReplyQueue, menu: BotMenu): Promise<void> {
     if (await this.thumbnails.handleInput(bot, menu, msg, { photoId: msg.image.file.id })) return;
     const chatId = msg.chat.id;
     const command = await this.convoService.getCommand(chatId);
     if (command === null) throw await ConvoError.new(this.convoService, chatId, 'getCommand at handle photo');
 
-    if (command !== 'img_add' && command !== 'video')
+    if (command !== 'img_add')
       throw new BotError(`Only images for the 'img_add' command are handled here.`);
 
     const buffer = await this.botUtils.loadFile(bot, msg.image.file);
 
-    if (command === 'img_add')
-      await this.imgAddHandlePhoto(msg, menu, buffer);
-    if (command === 'video')
-      await this.videoHandlePhoto(chatId, reply, buffer);
+    await this.imgAddHandlePhoto(msg, menu, buffer);
   }
 
   isImageCommand(command: string) {

@@ -33,7 +33,10 @@ Repository contracts live in `src/persistence/repos/interfaces/` alongside the a
 `src/service/thumbnail/providers/` contains the Codex CLI and ChatGPT browser implementations.
 The renderers use the assets in `files/`.
 Downloaded media is temporary and kept in `files/temp/`, which is cleared at startup.
-The Shotstack service contains an experimental video workflow using Filestack and Shotstack.
+The video conversation keeps Telegram file IDs until both inputs arrive. A background job downloads
+them into its own directory, renders with FFmpeg, and rechecks editor access before delivery. A job
+has a 20-minute deadline. The renderer measures the decoded audio, crossfades the last two seconds of
+the bundled animation into the padded photo, and holds it through the last audio frame.
 Formatting text for Signal does not send messages to Signal.
 
 ## HTTP server
@@ -44,7 +47,8 @@ These image routes have no authentication, so the Fly deployment keeps the serve
 
 ## Builds and tests
 
-Install dependencies and the headless Chromium used by the browser provider tests, then run the checks.
+Install FFmpeg and ffprobe for the video tests, then install dependencies and the headless Chromium used by the browser
+provider tests.
 
 ```sh
 bun install --frozen-lockfile

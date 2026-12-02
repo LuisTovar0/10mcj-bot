@@ -62,20 +62,6 @@ export default interface IConvoMemoryService {
 
   //#endregion
 
-  //#region video data
-  getVideoText(chatId: number): Promise<string | null | undefined>;
-
-  videoHasAudio(chatId: number): Promise<boolean | null | undefined>;
-
-  getVideoImage(chatId: number): Promise<Buffer | null | undefined>;
-
-  setVideoText(chatId: number, text: string): Promise<boolean>;
-
-  setVideoAudio(chatId: number, audio: boolean): Promise<boolean>;
-
-  setVideoImage(chatId: number, imgBuffer: Buffer): Promise<boolean>;
-
-  //#endregion
 
 }
 
@@ -133,19 +119,6 @@ export function isTextData(v: any): v is TextData {
   return (typeof td.audio) === 'boolean' && (td.text === undefined || isInfosForText(td.text));
 }
 
-export interface VideoData {
-  audio: boolean;
-  image: Buffer;
-  text: string;
-}
-
-export function isVideoData(v: any): v is VideoData {
-  if (!v) return false;
-  const vd = v as VideoData;
-  // noinspection SuspiciousTypeOfGuard
-  return typeof vd.audio === 'boolean' && typeof vd.text === 'string' && Buffer.isBuffer(vd.image);
-}
-
 export interface ThumbnailDraft {
   step: 'title' | 'date' | 'background' | 'color' | 'tag' | 'review';
   style?: ThumbnailStyle;
@@ -158,7 +131,12 @@ export interface ThumbnailDraft {
   reviewPage?: number;
 }
 
-export type Data = TextData | AddImageData | { thumbnail: ThumbnailDraft };
+export interface VideoDraft {
+  audio?: string;
+  photo?: string;
+}
+
+export type Data = TextData | AddImageData | { thumbnail: ThumbnailDraft } | { video: VideoDraft };
 
 export interface Convo {
   command: string;
