@@ -12,6 +12,7 @@ import type IImageService from "../../../../legacy/gallery/i-image.service";
 import type ISimpleUserService from "../../../interfaces/i-simple-user.service";
 import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
 import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
+import type { RegisterCommand } from "../../bot-commands";
 import BotError from "../../bot-error";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../../bot-menu";
 import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
@@ -68,9 +69,9 @@ export default class ThumbnailCommands {
     return this.aiThumbnails.state === 'enabled';
   }
 
-  registerCommands(bot: Bot, menu: BotMenu, registerMenuAction: RegisterMenuAction): void {
+  registerCommands(bot: Bot, menu: BotMenu, registerCommand: RegisterCommand, registerMenuAction: RegisterMenuAction): void {
     registerMenuAction(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg), false);
-    bot.command(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg, msg.args().trim()));
+    registerCommand(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg, msg.args().trim()));
 
     registerMenuAction('thumbnail_create', msg => this.confirmThumbnail(bot, menu, msg), false);
     for (const direction of [ 'prev', 'next' ] as const) {

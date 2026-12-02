@@ -1,9 +1,9 @@
+import type { RegisterCommand } from "../bot-commands";
 import type { PrivateChatUpdate } from "../telegram-user-id";
-import { Bot } from "../types/botgram";
 
 export default interface IListsService {
 
-  registerCommands(bot: Bot): void;
+  registerCommands(registerCommand: RegisterCommand): void;
 
   admission(userId: number): Promise<'allowed' | 'blocked' | 'development'>;
 

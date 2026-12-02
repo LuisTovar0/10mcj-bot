@@ -87,6 +87,7 @@ describe("Telegram permissions through Botgram", () => {
   let telegramMethods: string[];
   let telegramUploads: Awaited<ReturnType<Request["formData"]>>[];
   let reviewPhotos: { chatId: number; photo: Buffer; caption?: string }[];
+  let registerBot: (channel: string | null) => void;
   let renderer: IVideoService;
   let videoOutput: string | undefined;
   let failUpload: boolean;
@@ -318,8 +319,16 @@ describe("Telegram permissions through Botgram", () => {
       return Response.json({ ok: !failUpload });
     });
 
-    const pt = new PtService(memory, botUtils, lists);
-    new BotService(requests, botUtils, memory, lists, pt, images, renderer).registerCommands(bot);
+    registerBot = (channel) => {
+      const previousChannel = process.env.CHANNEL;
+      if (channel === null) delete process.env.CHANNEL;
+      else process.env.CHANNEL = channel;
+      const pt = new PtService(memory, botUtils, lists);
+      if (previousChannel === undefined) delete process.env.CHANNEL;
+      else process.env.CHANNEL = previousChannel;
+      new BotService(requests, botUtils, memory, lists, pt, images, renderer).registerCommands(bot);
+    };
+    registerBot(testEnv.CHANNEL);
   });
 
   afterEach(async () => {
@@ -377,6 +386,65 @@ describe("Telegram permissions through Botgram", () => {
   async function videoCleaned() {
     return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
   }
+
+  it('lists the registered commands available to each user and preserves the AI draft buttons', async () => {
+    const listed = (name: string) => new RegExp(`(?:^|[ ,])/${ name }(?: |,|$)`, 'm');
+    await send(visitorId, '/pt');
+    const visitorCommands = replies.at(-1)!;
+    for (const name of [ 'pt', 'menu', 'help', 'info_pt', 'pt_testar', 'de' ]) {
+      assert.match(visitorCommands, listed(name));
+    }
+    for (const name of [ 'pt_img', 'pt_img_ai', 'video', 'pt_enviar', 'report', 'blacklist_all', 'debug', ...retiredGalleryCommands ]) {
+      assert.doesNotMatch(visitorCommands, listed(name));
+    }
+    assert.match(visitorCommands, /ainda por implementar/);
+
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_img_ai Uma capa');
+    const create = button('CRIAR IMAGEM');
+    const draft = await memory.wholeConvo(editorId);
+    await send(editorId, '/pt');
+    const editorCommands = replies.at(-1)!;
+    for (const name of [ 'pt_img_ai', 'video', 'pt_enviar' ]) {
+      assert.match(editorCommands, listed(name));
+    }
+    assert.doesNotMatch(editorCommands, listed('report'));
+    for (const name of retiredGalleryCommands) assert.doesNotMatch(editorCommands, listed(name));
+    assert.equal(await memory.wholeConvo(editorId), draft);
+    await press(editorId, create);
+    await nextUpload;
+    assert.equal(aiRequests.length, 1);
+
+    config.runningEnv = 'development';
+    await send(adminId, '/pt');
+    const adminCommands = replies.at(-1)!;
+    for (const name of [ 'pt_img_ai', 'report', 'whitelist_add', 'blacklist_all', 'debug' ]) {
+      assert.match(adminCommands, listed(name));
+    }
+    Object.assign(ai, { state: 'disabled' });
+    await send(adminId, '/pt');
+    assert.doesNotMatch(replies.at(-1)!, listed('pt_img_ai'));
+    await blacklist.add(editorId);
+    await send(editorId, '/pt');
+    assert.match(replies.at(-1)!, /blacklisted/);
+  });
+
+  it('omits channel publishing when unavailable and keeps the menu and walkthrough aliases', async () => {
+    const withoutChannel = botgram(testEnv.BOT_TOKEN, { autodetect: false });
+    withoutChannel.stop();
+    withoutChannel.callMethod = bot.callMethod;
+    bot = withoutChannel;
+    registerBot(null);
+    await send(adminId, '/pt');
+    assert.doesNotMatch(replies.at(-1)!, /\/pt_enviar\b/);
+    await send(adminId, '/menu');
+    assert.ok(button('Pré-visualizar meditação'));
+    for (const command of [ '/info', '/help', '/info_pt' ]) {
+      await send(adminId, command);
+      assert.match(replies.at(-1)!, /Telegram e Signal/);
+      assert.doesNotMatch(replies.at(-1)!, /\/pt_img\b/);
+    }
+  });
 
   it("collects video file IDs in order through the editor menu and delivers a streaming MP4 privately", async () => {
     await send(visitorId, '/menu');

@@ -2,6 +2,7 @@ import { Inject, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
 import IInRequestService from "../interfaces/i-in-request.service";
 import IVideoService from "../interfaces/i-video.service";
+import { botCommands, commandList, type CommandName, isCommandName, type RegisterCommand } from "./bot-commands";
 import BotError from "./bot-error";
 import { BotMenu, menuButton, type MenuHandler, menuPrefix, type RegisterMenuAction } from "./bot-menu";
 import type ThumbnailCommands from "./commands/images/thumbnail.commands";
@@ -55,9 +56,16 @@ export default class BotService implements IBotService {
     };
 
     const menuActions = new Map<string, MenuHandler>();
+    const registered = new Set<CommandName>();
+    const registerCommand: RegisterCommand = (name, handler) => {
+      const metadata = botCommands[name];
+      const aliases = 'aliases' in metadata ? metadata.aliases : [];
+      bot.command(name, ...aliases, handler);
+      registered.add(name);
+    };
     const registerMenuAction: RegisterMenuAction = (action, handler, slashCommand = true) => {
       menuActions.set(`${ menuPrefix }${ action }`, handler);
-      if (slashCommand) bot.command(action, handler);
+      if (slashCommand && isCommandName(action)) registerCommand(action, handler);
     };
 
     // middleware (before all the other message treatment)
@@ -100,8 +108,8 @@ export default class BotService implements IBotService {
     });
 
     this.pt.registerCommands(menu, registerMenuAction);
-    this.listsService.registerCommands(bot);
-    this.imageCommands.registerCommands(bot, menu, registerMenuAction);
+    this.listsService.registerCommands(registerCommand);
+    this.imageCommands.registerCommands(bot, menu, registerCommand, registerMenuAction);
     this.videos.register(menu, registerMenuAction);
 
     const menuKeyboard = async (update: PrivateChatUpdate) => {
@@ -121,12 +129,18 @@ export default class BotService implements IBotService {
       await menu.send(update.chat.id, 'O que queres fazer?', await menuKeyboard(update));
     };
     registerMenuAction('menu', showMenu);
-    bot.command('pt', showMenu);
+    registerCommand('pt', async (msg, reply) => {
+      const role = this.listsService.isAdmin(msg) ? 'admin' : await this.listsService.canEdit(msg) ? 'editor' : 'visitor';
+      await reply.text(commandList(registered, role, {
+        aiEnabled: this.imageCommands.aiEnabled,
+        nonProduction: config.runningEnv !== 'production',
+      })).then();
+    });
 
     //#region commands
 
     //#region info commands
-    bot.command('start', async msg => {
+    registerCommand('start', async msg => {
       await menu.send(msg.chat.id, `
 \u{1F1F5}\u{1F1F9} Bem-vindo, co-administrador dos @dezmincomjesus!
 \u{1F1EC}\u{1F1E7}\u{1F1FA}\u{1F1F8} Welcome, fellow @tenminuteswithjesus admin!
@@ -134,7 +148,7 @@ export default class BotService implements IBotService {
 \u{1F1EB}\u{1F1F7} Bienvenue, ami administrateur de @dixminutesavecjesus!
 \u{1F1E9}\u{1F1EA} Willkommen, kollege des @zehnmmj!
 
-Escolhe uma opção abaixo ou usa /menu. Usa /cancel para cancelares uma tarefa.
+Escolhe uma opção abaixo ou usa /menu. Usa /pt para veres os comandos disponíveis e /cancel para cancelares uma tarefa.
 Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg));
     });
 
@@ -149,36 +163,35 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
           'Para mudar o fundo, toca em Alterar imagem e envia uma foto. O bot volta a sugerir o fundo da última capa que recebeste.\n\n' +
           'Para criar um vídeo, escolhe Criar vídeo ou usa /video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
-          'Usa /menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
+          'Usa /pt para veres os comandos disponíveis, /menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
           'O bot regista a tua atividade para contar as interações. Para ajuda, fala com @tovawr.',
           [ [ menuButton('Voltar ao menu', 'menu') ] ],
       );
     };
     registerMenuAction('info', showHelp);
-    bot.command('help', 'info_pt', showHelp);
 
-    bot.command('mystatus', async (msg, reply) => {
+    registerCommand('mystatus', async (msg, reply) => {
       const convo = await this.convoService.wholeConvo(msg.chat.id);
       reply.text(JSON.stringify(convo || {}, null, 3));
     });
 
     //#endregion
 
-    bot.command('en', 'fr', 'es', 'de', (msg, reply) => {
+    registerCommand('en', (msg, reply) => {
       reply.html(`<b><i>Not implemented</i></b>\n/info`);
       reply.text(`\u{1F937}\u{200D}\u{2642}\u{FE0F}`);
     });
 
     registerMenuAction('cancel', msg => this.cancelWorkflow(msg.chat.id, menu));
 
-    bot.command('debug', async (msg, reply) => {
+    registerCommand('debug', async (msg, reply) => {
       if (config.runningEnv === `production`)
         throw new BotError(`\u{26D4} This command is not allowed in production mode \u{26D4}`);
 
       reply.text(`nothin's testin`);
     });
 
-    bot.command('report', async (msg, reply) => {
+    registerCommand('report', async (msg, reply) => {
       if (!this.listsService.isAdmin(msg)) {
         reply.text(`I can't report to you.`);
         return;

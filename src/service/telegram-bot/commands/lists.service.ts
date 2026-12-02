@@ -3,11 +3,11 @@ import config from "../../../config";
 import IBlacklistRepo from "../../../persistence/repos/interfaces/i-blacklist.repo";
 import IListRepo from "../../../persistence/repos/interfaces/i-list.repo";
 import IWhitelistRepo from "../../../persistence/repos/interfaces/i-whitelist.repo";
+import type { RegisterCommand } from "../bot-commands";
+import BotError from "../bot-error";
 import IBotUtilsService from "../interfaces/i-bot-utils.service";
 import IListsService from "../interfaces/i-lists.service";
-import BotError from "../bot-error";
-import { parseTelegramUserId, privateSender, type PrivateChatUpdate } from "../telegram-user-id";
-import { Bot } from "../types/botgram";
+import { parseTelegramUserId, type PrivateChatUpdate, privateSender } from "../telegram-user-id";
 import { messageCommand } from "../types/model";
 
 @Service()
@@ -44,12 +44,12 @@ export default class ListsService implements IListsService {
     throw new BotError('Only approved editors can use this command.');
   }
 
-  registerCommands(bot: Bot): void {
-    this.registerList(bot, 'whitelist', this.whitelistRepo);
-    this.registerList(bot, 'blacklist', this.blacklistRepo);
+  registerCommands(registerCommand: RegisterCommand): void {
+    this.registerList(registerCommand, 'whitelist', this.whitelistRepo);
+    this.registerList(registerCommand, 'blacklist', this.blacklistRepo);
   }
 
-  private registerList(bot: Bot, name: string, repo: IListRepo): void {
+  private registerList(registerCommand: RegisterCommand, name: 'whitelist' | 'blacklist', repo: IListRepo): void {
     const ensureAdmin = (msg: messageCommand) => {
       if (!this.isAdmin(msg)) throw new BotError('Not allowed.');
     };
@@ -59,19 +59,19 @@ export default class ListsService implements IListsService {
       return userId;
     };
 
-    bot.command(`${ name }_add`, async (msg, reply) => {
+    registerCommand(`${ name }_add`, async (msg, reply) => {
       ensureAdmin(msg);
       await repo.add(getUserId(msg));
       reply.text('Done');
     });
 
-    bot.command(`${ name }_rm`, async (msg, reply) => {
+    registerCommand(`${ name }_rm`, async (msg, reply) => {
       ensureAdmin(msg);
       const removed = await repo.remove(getUserId(msg));
       reply.text(removed ? 'Done' : 'This user ID is absent from the list.');
     });
 
-    bot.command(`${ name }_all`, async (msg, reply) => {
+    registerCommand(`${ name }_all`, async (msg, reply) => {
       ensureAdmin(msg);
       const ids = await repo.fullList();
       reply.text(ids.join('\n') || 'List is empty');

@@ -5,6 +5,9 @@ It prepares captioned audio for Telegram, formats text for Signal, and creates c
 
 ## Using the Telegram bot
 
+Use `/pt` to see the commands available to you, `/menu` to open the interactive menu,
+and `/info` or `/help` for the walkthrough.
+
 ### Preview a meditation
 
 Use `/pt_testar` and send the audio and text in two separate messages. The bot replies with the
