@@ -12,6 +12,7 @@ import IBotService from "./interfaces/i-bot.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
 import IListsService from "./interfaces/i-lists.service";
 import IPtService from "./interfaces/i-pt.service";
+import type MediaQuota from "./media-quota";
 import { type PrivateChatUpdate, privateSender } from "./telegram-user-id";
 import * as textFormatting from "./text-formatting.service";
 import { Bot, ReplyQueue } from "./types/botgram";
@@ -32,8 +33,9 @@ export default class BotService implements IBotService {
       @Inject(config.deps.service.pt.name) private pt: IPtService,
       @Inject(config.deps.service.imageCommands.name) private imageCommands: ThumbnailCommands,
       @Inject(config.deps.service.video.name) renderer: IVideoService,
+      @Inject(config.deps.service.mediaQuota.name) quota: MediaQuota,
   ) {
-    this.videos = new VideoCommands(convoService, listsService, botUtils, renderer, (id, work) => this.inChat(id, work));
+    this.videos = new VideoCommands(convoService, listsService, botUtils, renderer, quota, (id, work) => this.inChat(id, work));
   }
 
   token = loadEnvVar('botToken');

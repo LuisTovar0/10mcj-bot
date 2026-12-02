@@ -3,9 +3,9 @@ import { rm, writeFile } from "node:fs/promises";
 import { Container, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
 import { tempFolder } from "../../config/constants";
-import { fetchChecked } from "../fetch-checked";
 import IBotUtilsService from "./interfaces/i-bot-utils.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
+import { TelegramRejection } from "./telegram-rejection";
 import { parseTelegramUserId } from "./telegram-user-id";
 import { Bot, ReplyQueue } from "./types/botgram";
 
@@ -33,9 +33,17 @@ export default class BotUtilsService implements IBotUtilsService {
     } else {
       for (const [ key, value ] of Object.entries(params)) url.searchParams.set(key, String(value));
     }
-    const response = await fetchChecked(url, `Telegram ${ method }`, { ...options, signal });
-    const result = await response.json() as { ok: boolean };
-    if (!result.ok) throw new Error(`Telegram ${ method } was rejected.`);
+    const response = await fetch(url, { ...options, signal }).catch(() => {
+      // Fetch errors can include the token in the URL.
+      throw new Error(`Telegram ${ method } request failed.`);
+    });
+    const result = await response.json().catch(() => undefined) as { ok?: boolean } | undefined;
+    const httpFailure = `Telegram ${ method } failed with HTTP ${ response.status }.`;
+    if (result?.ok === false) {
+      throw new TelegramRejection(response.ok ? `Telegram ${ method } was rejected.` : httpFailure);
+    }
+    if (!response.ok) throw new Error(httpFailure);
+    if (result?.ok !== true) throw new Error(`Telegram ${ method } returned an invalid response.`);
     console.log(`posted: /${ method }`);
   }
 

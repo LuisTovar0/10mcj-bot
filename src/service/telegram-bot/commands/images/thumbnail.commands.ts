@@ -9,6 +9,7 @@ import {
   defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
 } from "../../../../domain/thumbnail-style";
 import type IImageService from "../../../../legacy/gallery/i-image.service";
+import type { MediaReservation } from "../../../../persistence/repos/interfaces/i-media-quota.repo";
 import type ISimpleUserService from "../../../interfaces/i-simple-user.service";
 import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
 import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
@@ -18,7 +19,8 @@ import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from
 import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
 import type { default as IConvoMemoryService, Convo, ThumbnailDraft } from "../../interfaces/i-convo-memory.service";
 import type IListsService from "../../interfaces/i-lists.service";
-import { type PrivateChatUpdate } from "../../telegram-user-id";
+import type MediaQuota from "../../media-quota";
+import { type PrivateChatUpdate, privateSender } from "../../telegram-user-id";
 import * as textFormatting from "../../text-formatting.service";
 import type { Bot } from "../../types/botgram";
 import { thumbnailReview } from "./thumbnail-review";
@@ -63,6 +65,7 @@ export default class ThumbnailCommands {
       @Inject(config.deps.service.botUtils.name) private readonly botUtils: IBotUtilsService,
       @Inject(config.deps.service.simpleUser.name) private readonly simpleUserService: ISimpleUserService,
       @Inject(config.deps.service.aiThumbnails.name) private readonly aiThumbnails: Pick<AiThumbnailService, 'state' | 'start'>,
+      @Inject(config.deps.service.mediaQuota.name) private readonly quota: MediaQuota,
   ) {}
 
   get aiEnabled(): boolean {
@@ -311,6 +314,8 @@ export default class ThumbnailCommands {
   }
 
   private async confirmThumbnail(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate): Promise<void> {
+    const sender = privateSender(msg);
+    if (!sender) return;
     const chatId = msg.chat.id;
     const workflow = await this.activeThumbnail(msg);
     if (!workflow) return;
@@ -339,13 +344,29 @@ export default class ThumbnailCommands {
       await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
       return;
     }
-    const job = this.aiThumbnails.start({
-      title, date, style: confirmedStyle, specialTag,
-      acknowledge: () => this.botUtils.sendMessage(chatId, 'Vou criar a capa com IA.'),
-      background: async () => photo,
-    });
+    const slot = await this.quota.reserve(sender.id, 'image');
+    if (slot.status === 'denied') {
+      await this.showReview(bot, menu, chatId, workflow, photo,
+          `${ slot.notice } Carrega em CRIAR IMAGEM para tentares novamente.`);
+      return;
+    }
+
+    const { reservation } = slot;
+    let job: ReturnType<AiThumbnailService['start']>;
+    try {
+      await this.listsService.ensureEditor(msg, true);
+      job = this.aiThumbnails.start({
+        title, date, style: confirmedStyle, specialTag,
+        acknowledge: () => this.botUtils.sendMessage(chatId, 'Vou criar a capa com IA.'),
+        background: async () => photo,
+      });
+    } catch (error) {
+      await this.quota.release(reservation);
+      throw error;
+    }
 
     if (job.status !== 'started') {
+      await this.quota.release(reservation);
       if (job.status === 'missing-tag') {
         await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
       } else {
@@ -360,26 +381,35 @@ export default class ThumbnailCommands {
     // The chat can prepare another draft while the provider works.
     void job.result.then(async result => {
       if (result.status === 'failed') {
+        await this.quota.release(reservation);
         await this.botUtils.sendMessage(chatId, aiRetry);
       } else {
-        await this.deliverThumbnail(chatId, result.png, background, confirmedStyle,
+        await this.deliverThumbnail(reservation, chatId, result.png, background, confirmedStyle,
             result.quality === 'below-target' ? 'A melhor capa gerada ficou abaixo do objetivo de qualidade.' : undefined);
       }
     }).catch(async () => {
+      await this.quota.release(reservation);
       console.warn('[thumbnail-ai] failure=delivery');
       await this.botUtils.sendMessage(chatId, 'Não consegui enviar a capa com IA. Tenta novamente daqui a pouco.');
     }).catch(() => { console.warn('[thumbnail-ai] failure=notification'); });
     await this.convoService.delete(chatId);
   }
 
-  private async deliverThumbnail(chatId: number, thumbnail: Buffer,
+  private async deliverThumbnail(reservation: MediaReservation, chatId: number, thumbnail: Buffer,
                                  background: ThumbnailBackground, style: ThumbnailStyle, caption?: string): Promise<void> {
     const form = new FormData();
     form.set('photo', new Blob([ new Uint8Array(thumbnail) ], { type: 'image/png' }), 'capa.png');
     form.set('chat_id', String(chatId));
     if (caption) form.set('caption', caption);
-    await this.botUtils.apiMethod('sendPhoto', form);
+    let preferenceWrite: Promise<void> | undefined;
+    await this.quota.deliver(reservation, async () => {
+      await this.botUtils.apiMethod('sendPhoto', form);
+      preferenceWrite = this.saveThumbnailPreferences(chatId, background, style);
+    });
+    await preferenceWrite;
+  }
 
+  private async saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style: ThumbnailStyle): Promise<void> {
     // Queue writes after Telegram accepts each photo so a slow write cannot overwrite a newer delivery.
     const pending = (this.preferenceWrites.get(chatId) ?? Promise.resolve())
         .then(() => this.simpleUserService.saveThumbnailPreferences(chatId, background, style))

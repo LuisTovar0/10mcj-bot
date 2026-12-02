@@ -1,13 +1,15 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tempFolder } from "../../../config/constants";
+import type { MediaReservation } from "../../../persistence/repos/interfaces/i-media-quota.repo";
 import type IVideoService from "../../interfaces/i-video.service";
 import { VideoInputError } from "../../interfaces/i-video.service";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../bot-menu";
 import type IBotUtilsService from "../interfaces/i-bot-utils.service";
 import type { default as IConvoMemoryService, Convo, VideoDraft } from "../interfaces/i-convo-memory.service";
 import type IListsService from "../interfaces/i-lists.service";
-import { type PrivateChatUpdate } from "../telegram-user-id";
+import type MediaQuota from "../media-quota";
+import { type PrivateChatUpdate, privateSender } from "../telegram-user-id";
 import type { Message } from "../types/model";
 import { checkInputSize, downloadVideoInput, videoUpload } from "./video-files";
 
@@ -24,7 +26,7 @@ export class VideoCommands {
   private active?: { convo: VideoConvo; chatId: number; controller: AbortController };
 
   constructor(private convos: IConvoMemoryService, private lists: IListsService, private api: IBotUtilsService,
-              private renderer: IVideoService,
+              private renderer: IVideoService, private quota: MediaQuota,
               private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
   register(menu: BotMenu, register: RegisterMenuAction) {
@@ -66,6 +68,8 @@ export class VideoCommands {
   }
 
   private async advance(msg: PrivateChatUpdate, menu: BotMenu, convo: VideoConvo) {
+    const sender = privateSender(msg);
+    if (!sender) return;
     const chatId = msg.chat.id;
     const { audio, photo } = convo.data.video;
     if (!audio || !photo) return menu.prompt(chatId, convo, audio ? askPhoto : askAudio);
@@ -74,25 +78,39 @@ export class VideoCommands {
 
     const controller = new AbortController();
     this.active = { convo, chatId, controller };
+    let reservation: MediaReservation | undefined;
     try {
+      const slot = await this.quota.reserve(sender.id, 'video');
+      if (slot.status === 'denied') {
+        this.active = undefined;
+        await menu.prompt(chatId, convo, `${ slot.notice } Usa /video para tentar novamente com este rascunho.`);
+        return;
+      }
+      reservation = slot.reservation;
+      await this.lists.ensureEditor(msg, true);
       await menu.prompt(chatId, convo, 'Estou a criar o vídeo. Podes cancelar com /cancel antes do envio.');
     } catch (error) {
       if (this.active?.controller === controller) this.active = undefined;
+      if (reservation) await this.quota.release(reservation);
       throw error;
     }
     // Return to Botgram immediately. Only delivery and draft updates re-enter the per-chat queue.
-    void this.run(msg, menu, convo, audio, photo, controller.signal).catch(() => {
+    void this.run(msg, menu, convo, audio, photo, reservation, controller.signal).catch(() => {
       console.error('Could not finish the Telegram video job.');
     });
   }
 
   private async run(msg: PrivateChatUpdate, menu: BotMenu, convo: VideoConvo, audio: string, photo: string,
-                    cancelled: AbortSignal) {
+                    reservation: MediaReservation, cancelled: AbortSignal) {
     const chatId = msg.chat.id;
     const timeout = AbortSignal.timeout(20 * 60_000);
     const signal = AbortSignal.any([ cancelled, timeout ]);
     try {
-      await this.renderAndDeliver(msg, menu, convo, audio, photo, signal);
+      try {
+        await this.renderAndDeliver(msg, menu, convo, audio, photo, reservation, signal);
+      } finally {
+        await this.quota.release(reservation);
+      }
     } catch (error) {
       await this.inChat(chatId, async () => {
         if (cancelled.aborted || convo !== await this.convos.wholeConvo(chatId)) return;
@@ -111,7 +129,7 @@ export class VideoCommands {
   }
 
   private async renderAndDeliver(msg: PrivateChatUpdate, menu: BotMenu, convo: VideoConvo, audio: string, photo: string,
-                                 signal: AbortSignal) {
+                                 reservation: MediaReservation, signal: AbortSignal) {
     const chatId = msg.chat.id;
     const dir = await mkdtemp(join(tempFolder, 'video-'));
     try {
@@ -129,8 +147,7 @@ export class VideoCommands {
           await menu.send(chatId, 'Já não tens permissão para criar vídeos.', [ [ menuButton('Voltar ao menu', 'menu') ] ]);
           return;
         }
-        signal.throwIfAborted();
-        await this.api.apiMethod('sendVideo', form, signal);
+        await this.quota.deliver(reservation, () => this.api.apiMethod('sendVideo', form, signal), signal);
         await this.convos.delete(chatId);
         await menu.retireEndedWorkflow(chatId, this.convos);
       });

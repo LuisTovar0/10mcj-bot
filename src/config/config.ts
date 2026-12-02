@@ -18,6 +18,10 @@ const config = {
         name: 'AiThumbnailService',
         path: './service/thumbnail/ai-thumbnail.service',
       } as Dep,
+      mediaQuota: {
+        name: 'MediaQuota',
+        path: './service/telegram-bot/media-quota',
+      } as Dep,
       simpleUser: {
         name: 'SimpleUserService',
         path: './service/simple-user.service',

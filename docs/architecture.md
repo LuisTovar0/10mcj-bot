@@ -23,7 +23,7 @@ Run a single process per bot token. Conversation state lives in memory and is lo
 
 ## Persistence and media
 
-MongoDB stores users, request history, access lists, image metadata, and file buffers.
+MongoDB stores users, request history, access lists, daily media quotas, image metadata, and file buffers.
 The local repository implementations are incomplete, so use MongoDB for the current application.
 `src/domain/` contains entities; `src/mappers/` translates domain, database, and DTO representations.
 Repository contracts live in `src/persistence/repos/interfaces/` alongside the adapter directories.

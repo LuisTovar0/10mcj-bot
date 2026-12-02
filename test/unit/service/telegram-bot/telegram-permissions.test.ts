@@ -10,6 +10,9 @@ import { filesFolder, tempFolder } from "../../../../src/config/constants";
 import InRequest from "../../../../src/domain/in-request";
 import SimpleUser, { type ThumbnailBackground } from "../../../../src/domain/simple-user";
 import type { ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
+import type {
+  default as IMediaQuotaRepo, MediaReservation,
+} from "../../../../src/persistence/repos/interfaces/i-media-quota.repo";
 import ListLocalRepo from "../../../../src/persistence/repos/local/list.local.repo";
 import type IInRequestService from "../../../../src/service/interfaces/i-in-request.service";
 import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
@@ -31,6 +34,44 @@ const photo = { photo: [ { file_id: "photo", width: 100, height: 100 } ] };
 const audioPath = `${ tempFolder }/${ editorId }`;
 
 class TestList extends ListLocalRepo {}
+
+class TestQuotaRepo implements IMediaQuotaRepo {
+  private readonly holds = new Map<string, {
+    key: string; state: 'reserved' | 'uploading' | 'delivered'; leaseUntil: Date
+  }>();
+  fail = false;
+
+  async reserve({ key, id }: MediaReservation, now: Date, leaseUntil: Date, limit: number): Promise<boolean> {
+    if (this.fail) throw new Error('Database unavailable');
+    for (const [ token, slot ] of this.holds) {
+      if (slot.state === 'reserved' && slot.leaseUntil <= now) this.holds.delete(token);
+    }
+    if ([ ...this.holds.values() ].filter(slot => slot.key === key).length >= limit) return false;
+    this.holds.set(id, { key, state: 'reserved', leaseUntil });
+    return true;
+  }
+
+  async beginUpload({ id }: MediaReservation, now: Date): Promise<boolean> {
+    const slot = this.holds.get(id);
+    if (slot?.state !== 'reserved' || slot.leaseUntil <= now) return false;
+    slot.state = 'uploading';
+    return true;
+  }
+
+  async complete({ id }: MediaReservation): Promise<void> {
+    const slot = this.holds.get(id);
+    if (slot?.state === 'uploading') slot.state = 'delivered';
+  }
+
+  async release({ id }: MediaReservation, state: 'reserved' | 'uploading'): Promise<void> {
+    if (this.holds.get(id)?.state === state) this.holds.delete(id);
+  }
+
+  count(userId: number, kind: 'image' | 'video', state?: 'reserved' | 'uploading' | 'delivered') {
+    return [ ...this.holds.values() ].filter(slot =>
+        slot.key.startsWith(`${ userId }:${ kind }:`) && (!state || slot.state === state)).length;
+  }
+}
 
 interface TestBot extends Bot {
   processMessage(message: object): Promise<void>;
@@ -58,6 +99,7 @@ describe("Telegram permissions through Botgram", () => {
   let ListsService: typeof import("../../../../src/service/telegram-bot/commands/lists.service").default;
   let PtService: typeof import("../../../../src/service/telegram-bot/commands/pt.service").default;
   let ThumbnailCommands: typeof import("../../../../src/service/telegram-bot/commands/images/thumbnail.commands").default;
+  let MediaQuota: typeof import("../../../../src/service/telegram-bot/media-quota").default;
   const botgram: (token: string, options: { autodetect: boolean }) => TestBot = require("botgram");
   const testEnv = {
     RUNNING_ENV: "test", DB_TYPE: "mongodb", BOT_TOKEN: "test-token", ADMIN_CHAT_ID: String(adminId),
@@ -87,10 +129,13 @@ describe("Telegram permissions through Botgram", () => {
   let telegramMethods: string[];
   let telegramUploads: Awaited<ReturnType<Request["formData"]>>[];
   let reviewPhotos: { chatId: number; photo: Buffer; caption?: string }[];
+  let quotaRepo: TestQuotaRepo;
+  let currentTime: Date;
   let registerBot: (channel: string | null) => void;
   let renderer: IVideoService;
   let videoOutput: string | undefined;
   let failUpload: boolean;
+  let loseUploadResponse: boolean;
   let ai: Pick<AiThumbnailService, 'state' | 'start'>;
   let aiRequests: Parameters<AiThumbnailService['start']>[0][];
   let nextUpload: Promise<void>;
@@ -124,6 +169,7 @@ describe("Telegram permissions through Botgram", () => {
     ListsService = require("../../../../src/service/telegram-bot/commands/lists.service").default;
     PtService = require("../../../../src/service/telegram-bot/commands/pt.service").default;
     ThumbnailCommands = require("../../../../src/service/telegram-bot/commands/images/thumbnail.commands").default;
+    MediaQuota = require("../../../../src/service/telegram-bot/media-quota").default;
     tempFolderCreated = !!(await mkdir(tempFolder, { recursive: true }));
   });
 
@@ -158,6 +204,9 @@ describe("Telegram permissions through Botgram", () => {
     telegramMethods = [];
     telegramUploads = [];
     reviewPhotos = [];
+    quotaRepo = new TestQuotaRepo();
+    currentTime = new Date('2026-07-14T16:00:00Z');
+    const quota = new MediaQuota(quotaRepo, () => currentTime);
     videoOutput = undefined;
     renderer = {
       async createVideo(audio, image, output) {
@@ -169,6 +218,7 @@ describe("Telegram permissions through Botgram", () => {
       },
     };
     failUpload = false;
+    loseUploadResponse = false;
     aiRequests = [];
     legacyBackgrounds = new Map();
     savedBackgrounds = new Map();
@@ -217,7 +267,7 @@ describe("Telegram permissions through Botgram", () => {
         });
       },
       async saveThumbnailPreferences(id, background, style) { await writePreferences(id, background, style); },
-    } as ISimpleUserService, ai);
+    } as ISimpleUserService, ai, quota);
 
     bot = botgram(testEnv.BOT_TOKEN, { autodetect: false });
     bot.stop();
@@ -316,6 +366,7 @@ describe("Telegram permissions through Botgram", () => {
       telegramMethods.push(url.pathname.split("/").at(-1)!);
       telegramUploads.push(await request.formData());
       uploaded();
+      if (loseUploadResponse) throw new Error('Lost Telegram response');
       return Response.json({ ok: !failUpload });
     });
 
@@ -326,7 +377,7 @@ describe("Telegram permissions through Botgram", () => {
       const pt = new PtService(memory, botUtils, lists);
       if (previousChannel === undefined) delete process.env.CHANNEL;
       else process.env.CHANNEL = previousChannel;
-      new BotService(requests, botUtils, memory, lists, pt, images, renderer).registerCommands(bot);
+      new BotService(requests, botUtils, memory, lists, pt, images, renderer, quota).registerCommands(bot);
     };
     registerBot(testEnv.CHANNEL);
   });
@@ -446,6 +497,81 @@ describe("Telegram permissions through Botgram", () => {
     }
   });
 
+  it('enforces separate daily delivery quotas and retries a saved draft after Lisbon midnight', async () => {
+    async function renderVideo() {
+      await send(adminId, '/video');
+      await send(adminId, audio);
+      await send(adminId, photo);
+    }
+
+    for (let count = 1; count <= 3; count++) {
+      await send(adminId, '/pt_img_ai Uma capa');
+      await press(adminId, button('CRIAR IMAGEM'));
+      await eventually(() => quotaRepo.count(adminId, 'image', 'delivered') === count);
+      await renderVideo();
+      await eventually(async () => quotaRepo.count(adminId, 'video', 'delivered') === count && await videoCleaned());
+    }
+    await send(adminId, '/pt_img_ai Outra capa');
+    await press(adminId, button('CRIAR IMAGEM'));
+    assert.match(replies.at(-1)!, /3 vagas.*capas.*meia-noite/);
+    assert.equal(aiRequests.length, 3);
+    assert.equal(await memory.getCommand(adminId), 'pt_img_ai');
+    await send(adminId, '/cancel');
+    await renderVideo();
+    assert.match(replies.at(-1)!, /3 vagas.*vídeos.*meia-noite/);
+    assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
+    assert.equal(telegramMethods.filter(method => method === 'sendVideo').length, 3);
+
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_img_ai Uma capa');
+    await press(editorId, button('CRIAR IMAGEM'));
+    await eventually(() => quotaRepo.count(editorId, 'image', 'delivered') === 1);
+
+    currentTime = new Date('2026-07-14T23:00:00Z');
+    await send(adminId, '/video');
+    await eventually(() => quotaRepo.count(adminId, 'video', 'delivered') === 4);
+  });
+
+  it('keeps both drafts when the quota database is unavailable and frees a Telegram rejection', async () => {
+    await send(adminId, '/pt_img_ai Uma capa');
+    quotaRepo.fail = true;
+    await press(adminId, button('CRIAR IMAGEM'));
+    assert.match(replies.at(-1)!, /Não consegui verificar o limite diário/);
+    assert.equal(await memory.getCommand(adminId), 'pt_img_ai');
+    assert.equal(aiRequests.length, 0);
+
+    quotaRepo.fail = false;
+    failUpload = true;
+    await press(adminId, button('CRIAR IMAGEM'));
+    await eventually(() => notifications.some(notice => notice.includes('Não consegui enviar')));
+    assert.equal(quotaRepo.count(adminId, 'image'), 0);
+    failUpload = false;
+    await send(adminId, '/pt_img_ai Outra capa');
+    await press(adminId, button('CRIAR IMAGEM'));
+    await eventually(() => quotaRepo.count(adminId, 'image', 'delivered') === 1);
+
+    quotaRepo.fail = true;
+    await send(adminId, '/video');
+    await send(adminId, audio);
+    await send(adminId, photo);
+    assert.match(replies.at(-1)!, /Não consegui verificar o limite diário/);
+    assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
+    assert.deepEqual(downloadedFiles, []);
+    quotaRepo.fail = false;
+    await send(adminId, '/video');
+    await eventually(() => quotaRepo.count(adminId, 'video', 'delivered') === 1);
+    await eventually(videoCleaned);
+  });
+
+  it('holds a slot when Telegram loses the upload response', async () => {
+    loseUploadResponse = true;
+    await send(adminId, '/pt_img_ai Uma capa');
+    await press(adminId, button('CRIAR IMAGEM'));
+    await eventually(() => notifications.some(notice => notice.includes('Não consegui enviar')));
+    assert.equal(quotaRepo.count(adminId, 'image', 'uploading'), 1);
+    assert.equal(quotaRepo.count(adminId, 'image', 'delivered'), 0);
+  });
+
   it("collects video file IDs in order through the editor menu and delivers a streaming MP4 privately", async () => {
     await send(visitorId, '/menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar vídeo'));
@@ -499,11 +625,14 @@ describe("Telegram permissions through Botgram", () => {
     await eventually(() => !!running);
     assert.match(replies.at(-1)!, /outro vídeo.*\/video/);
     assert.deepEqual(await memory.getData(editorId), { video: { audio: 'audio', photo: 'photo' } });
+    assert.equal(quotaRepo.count(adminId, 'video', 'reserved'), 1);
+    assert.equal(quotaRepo.count(editorId, 'video'), 0);
     await send(adminId, '/cancel');
     assert.ok(running?.aborted);
     await send(adminId, '/pt_testar');
     release();
     await eventually(videoCleaned);
+    await eventually(() => quotaRepo.count(adminId, 'video') === 0);
     assert.deepEqual(telegramMethods, []);
     assert.equal(await memory.getCommand(adminId), 'pt_testar');
     renderer.createVideo = create;
@@ -596,6 +725,7 @@ describe("Telegram permissions through Botgram", () => {
     await send(adminId, photo);
     await eventually(() => replies.at(-1)!.includes('50 MB'));
     assert.ok(await videoCleaned());
+    assert.equal(quotaRepo.count(adminId, 'video'), 0);
     assert.deepEqual(telegramMethods, []);
     assert.deepEqual(await memory.getData(adminId), { video: { photo: 'photo' } });
     renderer.createVideo = async (...args) => {
@@ -605,6 +735,7 @@ describe("Telegram permissions through Botgram", () => {
     await send(adminId, audio);
     await eventually(() => replies.at(-1)!.includes('tentar novamente'));
     assert.ok(await videoCleaned());
+    assert.equal(quotaRepo.count(adminId, 'video'), 0);
     renderer.createVideo = create;
     failUpload = true;
     await send(adminId, '/video');
@@ -612,6 +743,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.ok(await videoCleaned());
     assert.deepEqual(telegramMethods, [ 'sendVideo' ]);
     assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
+    assert.equal(quotaRepo.count(adminId, 'video'), 0);
   });
 
   it('starts an AI cover from the editor menu and generates once after confirmation', async () => {
@@ -950,6 +1082,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(aiRequests.length, 1);
     finish({ status: 'failed' });
     await setImmediate();
+    assert.equal(quotaRepo.count(adminId, 'image'), 0);
     assert.match(notifications.at(-1)!, /Não consegui criar a capa/);
     assert.equal(savedBackgrounds.has(adminId), false);
     assert.equal(savedStyles.has(adminId), false);
@@ -1052,6 +1185,17 @@ describe("Telegram permissions through Botgram", () => {
     let releaseWrite!: () => void;
     const firstWriteStarted = new Promise<void>(resolve => { beginWrite = resolve; });
     const firstWriteCanFinish = new Promise<void>(resolve => { releaseWrite = resolve; });
+    let releaseQuotaWrite!: () => void;
+    const firstQuotaWriteCanFinish = new Promise<void>(resolve => { releaseQuotaWrite = resolve; });
+    const complete = quotaRepo.complete.bind(quotaRepo);
+    let awaitingFirstQuotaWrite = true;
+    quotaRepo.complete = async reservation => {
+      if (awaitingFirstQuotaWrite) {
+        awaitingFirstQuotaWrite = false;
+        await firstQuotaWriteCanFinish;
+      }
+      await complete(reservation);
+    };
     const writes: ThumbnailBackground[] = [];
     const save = writePreferences;
     writePreferences = async (id, background, style) => {
@@ -1079,6 +1223,8 @@ describe("Telegram permissions through Botgram", () => {
         [ 'fast-cover', 'slow-cover' ]);
     assert.deepEqual(writes, [ fastBackground ]);
     releaseWrite();
+    releaseQuotaWrite();
+    await eventually(() => quotaRepo.count(adminId, 'image', 'delivered') === 2);
 
     await send(adminId, '/pt_img_ai Próxima capa');
     assert.deepEqual(writes, [ fastBackground, aiBackground ]);

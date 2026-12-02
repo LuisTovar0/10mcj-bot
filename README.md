@@ -45,6 +45,14 @@ a playable MP4 in the same chat. Use audio longer than the 10.53-second intro. E
 to 20 MB, and the finished video can be up to 50 MB. If another video is rendering, use `/video`
 to retry with the saved inputs. Use `/cancel` to stop before upload begins.
 
+### Daily generation limits
+
+Each user, including the admin, can receive up to three AI covers and three videos per day.
+The allowances reset at midnight in Lisbon. A job uses the allowance for the day it started.
+Running jobs hold a slot until delivery. A confirmed failure or cancellation before delivery
+releases the slot. If Telegram's response is lost during upload, the slot stays held until the
+daily reset because the upload may have succeeded.
+
 ### Editor and admin permissions
 
 In production, anyone can preview a meditation unless the admin has blocked them.
