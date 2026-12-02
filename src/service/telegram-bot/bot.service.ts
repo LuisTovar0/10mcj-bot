@@ -1,17 +1,17 @@
 import { Inject, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
-import IImageCommandsService from "./interfaces/i-image-commands.service";
 import IInRequestService from "../interfaces/i-in-request.service";
 import IVideoService from "../interfaces/i-video.service";
+import BotError from "./bot-error";
+import { BotMenu, menuButton, type MenuHandler, menuPrefix, type RegisterMenuAction } from "./bot-menu";
+import type ThumbnailCommands from "./commands/images/thumbnail.commands";
 import { VideoCommands } from "./commands/video.commands";
-import IBotService from "./interfaces/i-bot.service";
 import IBotUtilsService from "./interfaces/i-bot-utils.service";
+import IBotService from "./interfaces/i-bot.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
 import IListsService from "./interfaces/i-lists.service";
 import IPtService from "./interfaces/i-pt.service";
-import BotError from "./bot-error";
-import { BotMenu, menuButton, menuPrefix, type MenuHandler, type RegisterMenuAction } from "./bot-menu";
-import { privateSender, type PrivateChatUpdate } from "./telegram-user-id";
+import { type PrivateChatUpdate, privateSender } from "./telegram-user-id";
 import * as textFormatting from "./text-formatting.service";
 import { Bot, ReplyQueue } from "./types/botgram";
 
@@ -29,7 +29,7 @@ export default class BotService implements IBotService {
       @Inject(config.deps.service.convoMemory.name) private convoService: IConvoMemoryService,
       @Inject(config.deps.service.lists.name) private listsService: IListsService,
       @Inject(config.deps.service.pt.name) private pt: IPtService,
-      @Inject(config.deps.service.imageCommands.name) private imageCommands: IImageCommandsService,
+      @Inject(config.deps.service.imageCommands.name) private imageCommands: ThumbnailCommands,
       @Inject(config.deps.service.video.name) renderer: IVideoService,
   ) {
     this.videos = new VideoCommands(convoService, listsService, botUtils, renderer, (id, work) => this.inChat(id, work));
@@ -107,13 +107,13 @@ export default class BotService implements IBotService {
     const menuKeyboard = async (update: PrivateChatUpdate) => {
       const rows = [
         [ menuButton('Pré-visualizar meditação', 'pt_testar') ],
-        [ menuButton('Criar capa para YouTube', 'pt_img') ],
       ];
       if (await this.listsService.canEdit(update)) {
+        if (this.imageCommands.aiEnabled) rows.push([ menuButton('Criar capa com IA', 'pt_img_ai') ]);
         rows.push([ menuButton('Criar vídeo', 'video') ]);
         if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
       }
-      rows.push([ menuButton('Imagens', 'images'), menuButton('Ajuda', 'info') ]);
+      rows.push([ menuButton('Ajuda', 'info') ]);
       return rows;
     };
 
@@ -126,7 +126,7 @@ export default class BotService implements IBotService {
     //#region commands
 
     //#region info commands
-    bot.command(`start`, async msg => {
+    bot.command('start', async msg => {
       await menu.send(msg.chat.id, `
 \u{1F1F5}\u{1F1F9} Bem-vindo, co-administrador dos @dezmincomjesus!
 \u{1F1EC}\u{1F1E7}\u{1F1FA}\u{1F1F8} Welcome, fellow @tenminuteswithjesus admin!
@@ -134,23 +134,22 @@ export default class BotService implements IBotService {
 \u{1F1EB}\u{1F1F7} Bienvenue, ami administrateur de @dixminutesavecjesus!
 \u{1F1E9}\u{1F1EA} Willkommen, kollege des @zehnmmj!
 
-Escolhe uma opção abaixo ou usa /menu. Para cancelar uma tarefa, usa /cancel.
+Escolhe uma opção abaixo ou usa /menu. Usa /cancel para cancelares uma tarefa.
 Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg));
     });
 
     const showHelp: MenuHandler = msg => {
       return menu.send(msg.chat.id,
           'Para pré-visualizar uma meditação, envia o áudio e o texto em duas mensagens. Também podes enviar só o texto para receber as versões formatadas para Telegram e Signal.\n\n' +
-          'Para criar uma capa para YouTube, escolhe uma opção em Imagens ou usa /pt_img ou /pt_img_ai. ' +
+          'Os editores aprovados e o administrador podem criar capas para YouTube com IA quando a função está disponível. Escolhe Criar capa com IA ou usa /pt_img_ai. ' +
           'Podes escrever o título no comando ou enviá-lo quando o bot o pedir. Revê a foto de fundo, o título e a data, ' +
           'altera o que precisares e carrega em CRIAR IMAGEM.\n\n' +
-          'Com /pt_img_ai, também podes escolher um modelo horizontal ou vertical, regular ou especial. Para o modelo especial, envia o texto da etiqueta de cada capa. Em Cor da linha, escolhe amarela ou azul, ou escreve uma cor como verde ou #33AA77. ' +
+          'Podes escolher um modelo horizontal ou vertical, regular ou especial. Para o modelo especial, envia o texto da etiqueta de cada capa. Em Cor da linha, escolhe amarela ou azul, ou escreve uma cor como verde ou #33AA77. ' +
           'A próxima capa com IA começa com o modelo e a cor da última capa com IA que recebeste.\n\n' +
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
-          'Para mudar o fundo, envia uma foto ou indica um ID da galeria. Também podes usar /img_choose ID durante a tarefa. ' +
-          'O bot volta a sugerir o fundo da última capa que recebeste. Usa /chosen_img para veres o fundo predefinido.\n\n' +
+          'Para mudar o fundo, toca em Alterar imagem e envia uma foto. O bot volta a sugerir o fundo da última capa que recebeste.\n\n' +
           'Para criar um vídeo, escolhe Criar vídeo ou usa /video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
-          'Usa /menu para veres as opções e /cancel para cancelares uma tarefa.\n\n' +
+          'Usa /menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
           'O bot regista a tua atividade para contar as interações. Para ajuda, fala com @tovawr.',
           [ [ menuButton('Voltar ao menu', 'menu') ] ],
       );
@@ -158,28 +157,28 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
     registerMenuAction('info', showHelp);
     bot.command('help', 'info_pt', showHelp);
 
-    bot.command(`mystatus`, async (msg, reply) => {
+    bot.command('mystatus', async (msg, reply) => {
       const convo = await this.convoService.wholeConvo(msg.chat.id);
       reply.text(JSON.stringify(convo || {}, null, 3));
     });
 
     //#endregion
 
-    bot.command(`en`, `fr`, `es`, `de`, (msg, reply) => {
+    bot.command('en', 'fr', 'es', 'de', (msg, reply) => {
       reply.html(`<b><i>Not implemented</i></b>\n/info`);
       reply.text(`\u{1F937}\u{200D}\u{2642}\u{FE0F}`);
     });
 
     registerMenuAction('cancel', msg => this.cancelWorkflow(msg.chat.id, menu));
 
-    bot.command(`debug`, async (msg, reply) => {
+    bot.command('debug', async (msg, reply) => {
       if (config.runningEnv === `production`)
         throw new BotError(`\u{26D4} This command is not allowed in production mode \u{26D4}`);
 
       reply.text(`nothin's testin`);
     });
 
-    bot.command(`report`, async (msg, reply) => {
+    bot.command('report', async (msg, reply) => {
       if (!this.listsService.isAdmin(msg)) {
         reply.text(`I can't report to you.`);
         return;
@@ -208,7 +207,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       const command = await this.convoService.getCommand(chatId) as string;
       if (this.pt.isPtCommand(command)) {
         await this.pt.handleAudio(bot, msg, reply, menu);
-      } else if (!await this.imageCommands.handleOtherInput(bot, msg, menu)) {
+      } else if (!await this.imageCommands.handleInput(bot, menu, msg)) {
         reply.text('Esta tarefa não aceita áudio. Segue as instruções da tarefa ou usa /cancel.');
       }
     });
@@ -221,10 +220,9 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
         return;
       }
 
-      const command = await this.convoService.getCommand(chatId) as string;
-      if (this.imageCommands.isImageCommand(command))
-        await this.imageCommands.handlePhoto(bot, msg, reply, menu);
-      else reply.text(`This command doesn't want you to send photos.`);
+      if (!await this.imageCommands.handleInput(bot, menu, msg, { photoId: msg.image.file.id })) {
+        reply.text(`This command doesn't want you to send photos.`);
+      }
     });
 
     bot.text(async (msg, reply) => {
@@ -247,12 +245,11 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       const command = await this.convoService.getCommand(chatId) as string;
       if (this.pt.isPtCommand(command))
         await this.pt.handleText(msg, reply, menu);
-      else if (this.imageCommands.isImageCommand(command))
-        await this.imageCommands.handleText(bot, msg, menu);
-      else reply.text(`Command incompatible with media. Use /info to learn how to use the bot.`);
+      else if (!await this.imageCommands.handleInput(bot, menu, msg, { text: msg.text.trim() }))
+        reply.text(`Command incompatible with media. Use /info to learn how to use the bot.`);
     });
 
-    bot.message(msg => this.imageCommands.handleOtherInput(bot, msg, menu));
+    bot.message(msg => this.imageCommands.handleInput(bot, menu, msg));
     //#endregion
 
   }

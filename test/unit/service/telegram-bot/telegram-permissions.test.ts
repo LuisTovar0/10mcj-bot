@@ -10,19 +10,17 @@ import { filesFolder, tempFolder } from "../../../../src/config/constants";
 import InRequest from "../../../../src/domain/in-request";
 import SimpleUser, { type ThumbnailBackground } from "../../../../src/domain/simple-user";
 import type { ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
-import type ImageDto from "../../../../src/dto/image.dto";
 import ListLocalRepo from "../../../../src/persistence/repos/local/list.local.repo";
-import IVideoService, { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
-import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
-import type IImageEditingService from "../../../../src/legacy/static-thumbnail/i-image-editing.service";
-import type IImageService from "../../../../src/legacy/gallery/i-image.service";
 import type IInRequestService from "../../../../src/service/interfaces/i-in-request.service";
 import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
+import type IVideoService from "../../../../src/service/interfaces/i-video.service";
+import { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
 import { theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
 import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
 import type { InlineKeyboardButton } from "../../../../src/service/telegram-bot/types/model";
+import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
 
 const adminId = 9000000401;
 const editorId = 9000000402;
@@ -59,7 +57,7 @@ describe("Telegram permissions through Botgram", () => {
   let BotService: typeof import("../../../../src/service/telegram-bot/bot.service").default;
   let ListsService: typeof import("../../../../src/service/telegram-bot/commands/lists.service").default;
   let PtService: typeof import("../../../../src/service/telegram-bot/commands/pt.service").default;
-  let ImageCommands: typeof import("../../../../src/service/telegram-bot/commands/images/image.commands").default;
+  let ThumbnailCommands: typeof import("../../../../src/service/telegram-bot/commands/images/thumbnail.commands").default;
   const botgram: (token: string, options: { autodetect: boolean }) => TestBot = require("botgram");
   const testEnv = {
     RUNNING_ENV: "test", DB_TYPE: "mongodb", BOT_TOKEN: "test-token", ADMIN_CHAT_ID: String(adminId),
@@ -85,13 +83,10 @@ describe("Telegram permissions through Botgram", () => {
   let updateId: number;
   let activity: { id: number, username?: string }[];
   let notifications: string[];
-  let savedImages: ImageDto[];
   let downloadedFiles: string[];
   let telegramMethods: string[];
   let telegramUploads: Awaited<ReturnType<Request["formData"]>>[];
   let reviewPhotos: { chatId: number; photo: Buffer; caption?: string }[];
-  let thumbnails: { title: string; date: string; photo: Buffer; offset?: number }[];
-  let failGeneration: boolean;
   let renderer: IVideoService;
   let videoOutput: string | undefined;
   let failUpload: boolean;
@@ -104,6 +99,7 @@ describe("Telegram permissions through Botgram", () => {
   let writePreferences: ISimpleUserService['saveThumbnailPreferences'];
   let gallery: Map<string, Buffer>;
   let unavailableFiles: Set<string>;
+  const retiredGalleryCommands = [ 'images', 'img_add', 'img_choose', 'chosen_img' ];
   const galleryPhoto = Buffer.from('selected gallery photo');
   const uploadedBackground = Buffer.from('file contents');
   let tempFolderCreated: boolean;
@@ -126,7 +122,7 @@ describe("Telegram permissions through Botgram", () => {
     BotService = require("../../../../src/service/telegram-bot/bot.service").default;
     ListsService = require("../../../../src/service/telegram-bot/commands/lists.service").default;
     PtService = require("../../../../src/service/telegram-bot/commands/pt.service").default;
-    ImageCommands = require("../../../../src/service/telegram-bot/commands/images/image.commands").default;
+    ThumbnailCommands = require("../../../../src/service/telegram-bot/commands/images/thumbnail.commands").default;
     tempFolderCreated = !!(await mkdir(tempFolder, { recursive: true }));
   });
 
@@ -157,13 +153,10 @@ describe("Telegram permissions through Botgram", () => {
     updateId = 0;
     activity = [];
     notifications = [];
-    savedImages = [];
     downloadedFiles = [];
     telegramMethods = [];
     telegramUploads = [];
     reviewPhotos = [];
-    thumbnails = [];
-    failGeneration = false;
     videoOutput = undefined;
     renderer = {
       async createVideo(audio, image, output) {
@@ -210,23 +203,12 @@ describe("Telegram permissions through Botgram", () => {
       async getLastWeekRequests() { return [ { user: "editor", requests: 2 } ]; },
     } as IInRequestService;
     const lists = new ListsService(whitelist, blacklist, botUtils);
-    const pt = new PtService(memory, botUtils, lists);
-    const images = new ImageCommands(lists, memory, {
-      async generate(photo, date, title, options) {
-        thumbnails.push({ title, date, photo, offset: options?.imgAlign });
-        if (failGeneration) throw new Error('Canvas failed');
-        return Buffer.from("thumbnail");
-      },
-    } as IImageEditingService, {
+    const images = new ThumbnailCommands(lists, memory, {
       async getById(id) {
         const file = gallery.get(id);
         return file ? { domainId: id, file: { domainId: id, file, id } } : null;
       },
-      async save(image) {
-        savedImages.push(image);
-        return image;
-      },
-    } as IImageService, botUtils, {
+    }, botUtils, {
       async getUserById(id) {
         return new SimpleUser({
           id, chosenPhotoId: legacyBackgrounds.get(id), lastThumbnailBackground: savedBackgrounds.get(id),
@@ -336,6 +318,7 @@ describe("Telegram permissions through Botgram", () => {
       return Response.json({ ok: !failUpload });
     });
 
+    const pt = new PtService(memory, botUtils, lists);
     new BotService(requests, botUtils, memory, lists, pt, images, renderer).registerCommands(bot);
   });
 
@@ -563,63 +546,41 @@ describe("Telegram permissions through Botgram", () => {
     assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
   });
 
-  it("asks for a title from the standard menu and generates only after confirmation", async () => {
-    await send(visitorId, "/start");
-    await press(visitorId, button("Ajuda"));
+  it('starts an AI cover from the editor menu and generates once after confirmation', async () => {
+    await send(adminId, '/start');
+    await press(adminId, button('Ajuda'));
     assert.match(replies.at(-1)!, /Telegram e Signal/);
-    assert.match(replies.at(-1)!, /CRIAR IMAGEM/);
-    await press(visitorId, button("Voltar ao menu"));
-    const cover = button("Criar capa para YouTube");
-    await press(visitorId, cover);
+    await press(adminId, button('Voltar ao menu'));
+    await press(adminId, button('Criar capa com IA'));
     assert.match(replies.at(-1)!, /Envia o título/);
-    await send(visitorId, "   ");
+    await send(adminId, '   ');
     assert.match(replies.at(-1)!, /Envia o título/);
-    await send(visitorId, "  Meditação de hoje  ");
+    await send(adminId, '  Meditação de hoje  ');
 
     const bundled = await readFile(`${ filesFolder }/rapaz.jpg`);
     const { day, month, year } = theDate();
     const date = moment([ year, month - 1, day ]).locale('pt-pt').format('DD MMMM YYYY');
-    assert.deepEqual(reviewPhotos.at(-1), {
-      chatId: visitorId, photo: bundled,
-      caption: `Título: Meditação de hoje\nData: ${ date }\nFundo: Imagem incluída (rapaz.jpg)`,
-    });
-    assert.deepEqual(keyboard?.flat().map(key => key.text), [
-      'CRIAR IMAGEM', 'Alterar título', 'Alterar data', 'Alterar imagem', 'Cancelar',
-    ]);
-    assert.equal(thumbnails.length, 0);
+    assert.deepEqual(reviewPhotos.at(-1)?.photo, bundled);
+    assert.ok(replies.at(-1)!.startsWith(`Título: Meditação de hoje\nData: ${ date }\nFundo: Imagem incluída (rapaz.jpg)`));
+    assert.equal(aiRequests.length, 0);
     assert.equal(telegramUploads.length, 0);
 
     const create = button('CRIAR IMAGEM');
-    await Promise.all([ press(visitorId, create), press(visitorId, create) ]);
-    assert.deepEqual(thumbnails, [ { title: 'Meditação de hoje', date, photo: bundled, offset: undefined } ]);
-    assert.deepEqual(telegramMethods, [ "sendPhoto" ]);
-    assert.equal(telegramUploads[0].get("chat_id"), String(visitorId));
-    const uploadedPhoto = telegramUploads[0].get("photo");
+    await Promise.all([ press(adminId, create), press(adminId, create) ]);
+    await nextUpload;
+    assert.equal(aiRequests.length, 1);
+    assert.equal(aiRequests[0].title, 'Meditação de hoje');
+    assert.equal(aiRequests[0].date, date);
+    assert.deepEqual(await aiRequests[0].background(), bundled);
+    assert.deepEqual(telegramMethods, [ 'sendPhoto' ]);
+    assert.equal(telegramUploads[0].get('chat_id'), String(adminId));
+    const uploadedPhoto = telegramUploads[0].get('photo');
     assert.ok(uploadedPhoto instanceof File);
-    assert.equal(uploadedPhoto.name, "capa.png");
-    assert.equal(uploadedPhoto.type, "image/png");
-    assert.equal(await uploadedPhoto.text(), "thumbnail");
-    assert.equal(await memory.exists(visitorId), false);
+    assert.equal(uploadedPhoto.name, 'capa.png');
+    assert.equal(uploadedPhoto.type, 'image/png');
+    assert.equal(await uploadedPhoto.text(), 'ai-thumbnail');
+    assert.equal(await memory.exists(adminId), false);
     assert.equal(callbackAnswers.at(-1)?.show_alert, true);
-    assert.ok(activity.every(user => user.id === visitorId));
-  });
-
-  it('reviews a standard slash title immediately and keeps its alignment after edits', async () => {
-    await send(visitorId, '/pt_img (0.5) Título inicial');
-    assert.match(replies.at(-1)!, /Título: Título inicial/);
-    assert.equal(thumbnails.length, 0);
-    const oldCreate = button('CRIAR IMAGEM');
-    await press(visitorId, button('Alterar título'));
-    await send(visitorId, '   ');
-    assert.match(replies.at(-1)!, /Envia o título/);
-    await send(visitorId, '  Título revisto  ');
-    assert.match(replies.at(-1)!, /Título: Título revisto/);
-    await press(visitorId, oldCreate);
-    assert.equal(callbackAnswers.at(-1)?.show_alert, true);
-    assert.equal(thumbnails.length, 0);
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.equal(thumbnails[0]?.title, 'Título revisto');
-    assert.equal(thumbnails[0]?.offset, 0.5);
   });
 
   it('remembers the delivered AI style per user, including a custom separator color', async () => {
@@ -663,7 +624,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.ok(menuEdits.length > 0);
     assert.ok(menuEdits.every(edit => edit.messageId === firstCreate.messageId && edit.method === 'editMessageCaption'));
     await press(adminId, firstCreate);
-    assert.equal(thumbnails.length + aiRequests.length, 0);
+    assert.equal(aiRequests.length, 0);
     assert.ok(keyboardEdits.every(edit => edit.message_id !== firstCreate.messageId));
     await press(adminId, button('CRIAR IMAGEM'));
     const generated = aiRequests[0];
@@ -676,11 +637,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.ok(!keyboard?.flat().some(key => key.text === 'CRIAR IMAGEM'));
     await press(adminId, button('Usar regular'));
     await press(adminId, button('Cancelar'));
-    await send(adminId, '/pt_img Capa normal');
-    assert.doesNotMatch(replies.at(-1)!, /Modelo:|Linha separadora:/);
-    await press(adminId, button('CRIAR IMAGEM'));
     await send(adminId, '/pt_img_ai');
-    await send(adminId, '/img_choose gallery');
     await send(adminId, 'Nova capa com IA');
     await send(adminId, 'Advento');
     assert.match(replies.at(-1)!, /Modelo: Horizontal\nEtiqueta de dia especial: Advento\nLinha separadora: #aa33ff/);
@@ -707,18 +664,18 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('accepts a typed leap day and requires a fresh review before rendering', async () => {
-    await send(visitorId, '/pt_img Uma capa');
+    await send(adminId, '/pt_img_ai Uma capa');
     const oldCreate = button('CRIAR IMAGEM');
-    await press(visitorId, button('Alterar data'));
+    await press(adminId, button('Alterar data'));
     assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
     assert.deepEqual(keyboard?.flat().map(key => key.text), [ 'Voltar à revisão', 'Cancelar tarefa' ]);
-    await send(visitorId, '29/02/2024');
+    await send(adminId, '29/02/2024');
     assert.match(replies.at(-1)!, /Data: 29 fevereiro 2024/);
-    await press(visitorId, oldCreate);
+    await press(adminId, oldCreate);
     assert.equal(callbackAnswers.at(-1)?.show_alert, true);
-    assert.equal(thumbnails.length, 0);
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.equal(thumbnails[0]?.date, '29 fevereiro 2024');
+    assert.equal(aiRequests.length, 0);
+    await press(adminId, button('CRIAR IMAGEM'));
+    assert.equal(aiRequests[0]?.date, '29 fevereiro 2024');
   });
 
   it('keeps the reviewed date when backing out of an edit and lets users cancel the draft', async () => {
@@ -736,15 +693,6 @@ describe("Telegram permissions through Botgram", () => {
     await press(adminId, button('Cancelar tarefa'));
     assert.equal(await memory.exists(adminId), false);
     assert.equal(aiRequests.length, 0);
-  });
-
-  it('reviews the full title when it exceeds the photo caption limit', async () => {
-    const title = '🙏'.repeat(2100) + ' fim';
-    await send(visitorId, `/pt_img ${ title }`);
-    assert.equal(reviewPhotos.at(-1)?.caption, undefined);
-    assert.ok(replies.slice(1).join('').startsWith(`Título: ${ title }\n`));
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.equal(thumbnails[0]?.title, title);
   });
 
   it('pages a long AI review on the same photo and rejects a tap from the previous page', async () => {
@@ -796,13 +744,13 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('requires editor access for the AI menu, slash command and confirmation', async () => {
-    await send(visitorId, '/images');
+    await send(visitorId, '/menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar capa com IA'));
     await send(visitorId, '/pt_img_ai Um título');
     assert.match(replies.at(-1)!, /approved editors/);
 
     await whitelist.add(editorId);
-    await send(editorId, '/images');
+    await send(editorId, '/menu');
     const aiMenu = button('Criar capa com IA');
     await whitelist.remove(editorId);
     await press(editorId, aiMenu);
@@ -840,7 +788,7 @@ describe("Telegram permissions through Botgram", () => {
 
   it('reviews all AI menu edits before sending the confirmed inputs to the renderer', async () => {
     legacyBackgrounds.set(adminId, 'gallery');
-    await send(adminId, '/images');
+    await send(adminId, '/menu');
     await press(adminId, button('Criar capa com IA'));
     const promptId = button('Cancelar tarefa').messageId;
     assert.match(replies.at(-1)!, /Envia o título/);
@@ -862,8 +810,9 @@ describe("Telegram permissions through Botgram", () => {
     await send(adminId, '29/02/2024');
     assert.match(replies.at(-1)!, /Data: 29 fevereiro 2024/);
     await press(adminId, button('Alterar imagem'));
-    await send(adminId, 'missing');
-    assert.match(replies.at(-1)!, /não está disponível/);
+    await send(adminId, 'gallery');
+    assert.match(replies.at(-1)!, /Envia uma foto para o fundo/);
+    assert.deepEqual(downloadedFiles, []);
     await send(adminId, photo);
     assert.deepEqual(reviewPhotos.at(-1)?.photo, uploadedBackground);
     assert.match(replies.at(-1)!, /Título: O valor da oração\nData: 29 fevereiro 2024\nFundo: Foto enviada no Telegram/);
@@ -888,11 +837,9 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(String(telegramUploads[0].get('caption')), /objetivo de qualidade/);
     assert.equal(await (telegramUploads[0].get('photo') as File).text(), 'ai-thumbnail');
 
-    await send(adminId, '/pt_img A próxima capa');
+    await send(adminId, '/pt_img_ai A próxima capa');
     assert.deepEqual(reviewPhotos.at(-1)?.photo, uploadedBackground);
     assert.match(replies.at(-1)!, /Fundo: Foto enviada no Telegram/);
-    await send(adminId, '/chosen_img');
-    assert.match(replies.at(-1)!, /Foto enviada no Telegram/);
   });
 
   it('delivers an unreviewed AI thumbnail with no quality caption', async () => {
@@ -954,124 +901,85 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(await memory.exists(adminId), false);
   });
 
-  it('reports a bad AI configuration while keeping Canvas previews available', async () => {
+  it('reports a bad AI configuration and hides the cover action', async () => {
     Object.assign(ai, { state: 'misconfigured' });
-    await send(adminId, '/images');
+    await send(adminId, '/menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar capa com IA'));
     await send(adminId, '/pt_img_ai');
     assert.match(replies.at(-1)!, /erro de configuração/);
-    await send(adminId, '/pt_img Uma prévia');
-    await press(adminId, button('CRIAR IMAGEM'));
-    assert.deepEqual(telegramMethods, [ 'sendPhoto' ]);
+    assert.deepEqual(telegramMethods, []);
   });
 
-  it('uses a gallery shortcut only for an active draft and shares delivered defaults per user', async () => {
-    await send(adminId, '/img_choose gallery');
-    assert.match(replies.at(-1)!, /Começa uma capa/);
-    assert.equal(savedBackgrounds.has(adminId), false);
+  it('uses uploaded backgrounds only for the user who delivered the cover', async () => {
+    await send(adminId, '/pt_img_ai Uma capa');
+    await press(adminId, button('Alterar imagem'));
+    await send(adminId, photo);
+    await press(adminId, button('CRIAR IMAGEM'));
+    await eventually(() => savedBackgrounds.get(adminId)?.kind === 'telegram');
+    assert.deepEqual(savedBackgrounds.get(adminId), { kind: 'telegram', id: 'photo' });
 
-    await send(adminId, '/pt_img');
-    await send(adminId, '/img_choose missing');
-    assert.match(replies.at(-1)!, /identificador válido/);
-    await send(adminId, '/img_choose gallery');
-    assert.match(replies.at(-1)!, /Envia o título/);
-    await send(adminId, 'Capa com galeria');
-    assert.deepEqual(reviewPhotos.at(-1)?.photo, galleryPhoto);
-    const create = button('CRIAR IMAGEM');
-    await send(adminId, '/chosen_img');
-    assert.match(replies.at(-1)!, /rapaz\.jpg/);
-    await press(adminId, create);
-    assert.deepEqual(savedBackgrounds.get(adminId), { kind: 'gallery', id: 'gallery' });
-
-    await send(editorId, '/pt_img Outra conta');
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_img_ai Outra conta');
     assert.match(replies.at(-1)!, /rapaz\.jpg/);
     await send(adminId, '/pt_img_ai Outra capa');
-    assert.deepEqual(reviewPhotos.at(-1)?.photo, galleryPhoto);
-    assert.match(replies.at(-1)!, /Fundo: Galeria \(gallery\)/);
-    assert.deepEqual(aiRequests, []);
+    assert.deepEqual(reviewPhotos.at(-1)?.photo, uploadedBackground);
+    assert.match(replies.at(-1)!, /Fundo: Foto enviada no Telegram/);
+    assert.equal(aiRequests.length, 1);
   });
 
-  it('reports and previews the legacy gallery or bundled background when a saved reference is unavailable', async () => {
+  it('previews the legacy gallery or bundled background when a saved reference is unavailable', async () => {
     savedBackgrounds.set(adminId, { kind: 'telegram', id: 'missing-photo' });
     unavailableFiles.add('missing-photo');
     legacyBackgrounds.set(adminId, 'gallery');
-    await send(adminId, '/chosen_img');
-    assert.match(replies.at(-1)!, /Galeria \(gallery\)/);
-    await send(adminId, '/pt_img A capa');
+    await send(adminId, '/pt_img_ai A capa');
     assert.deepEqual(reviewPhotos.at(-1)?.photo, galleryPhoto);
     await send(adminId, '/cancel');
     assert.deepEqual(savedBackgrounds.get(adminId), { kind: 'telegram', id: 'missing-photo' });
 
     gallery.delete('gallery');
-    await send(adminId, '/chosen_img');
-    assert.match(replies.at(-1)!, /rapaz\.jpg/);
     await send(adminId, '/pt_img_ai A capa');
     assert.deepEqual(reviewPhotos.at(-1)?.photo, await readFile(`${ filesFolder }/rapaz.jpg`));
   });
 
   it('requires a new review when the selected background disappears or changes', async () => {
-    await send(visitorId, '/pt_img Uma capa');
-    await press(visitorId, button('Alterar imagem'));
-    await send(visitorId, photo);
+    await send(adminId, '/pt_img_ai Uma capa');
+    await press(adminId, button('Alterar imagem'));
+    await send(adminId, photo);
     unavailableFiles.add('photo');
     const missingPhotoCreate = button('CRIAR IMAGEM');
-    await press(visitorId, missingPhotoCreate);
+    await press(adminId, missingPhotoCreate);
     assert.match(replies.at(-1)!, /não está disponível/);
-    assert.equal(thumbnails.length, 0);
-    await send(visitorId, 'gallery');
-    assert.deepEqual(reviewPhotos.at(-1)?.photo, galleryPhoto);
-    await press(visitorId, missingPhotoCreate);
+    assert.equal(aiRequests.length, 0);
+    unavailableFiles.delete('photo');
+    await send(adminId, photo);
+    assert.deepEqual(reviewPhotos.at(-1)?.photo, uploadedBackground);
+    await press(adminId, missingPhotoCreate);
     assert.equal(callbackAnswers.at(-1)?.show_alert, true);
 
-    const replacement = Buffer.from('another gallery photo');
-    gallery.set('gallery', replacement);
-    await press(visitorId, button('CRIAR IMAGEM'));
+    const replacement = Buffer.from('replacement photo');
+    bot.fileLoad = ((_file, callback) => callback(null, replacement)) as Bot['fileLoad'];
+    await press(adminId, button('CRIAR IMAGEM'));
     assert.match(replies.at(-1)!, /imagem de fundo mudou/);
     assert.deepEqual(reviewPhotos.at(-1)?.photo, replacement);
-    assert.equal(thumbnails.length, 0);
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.deepEqual(thumbnails[0]?.photo, replacement);
+    assert.equal(aiRequests.length, 0);
+    await press(adminId, button('CRIAR IMAGEM'));
+    assert.deepEqual(await aiRequests[0]?.background(), replacement);
   });
 
-  it('preserves the saved background after a failed render, failed upload, or cancellation', async () => {
-    const lastBackground: ThumbnailBackground = { kind: 'gallery', id: 'gallery' };
-    savedBackgrounds.set(visitorId, lastBackground);
-    await send(visitorId, '/pt_img Uma capa');
-    await press(visitorId, button('Alterar imagem'));
-    await send(visitorId, photo);
-    failGeneration = true;
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.match(replies.at(-1)!, /Podes tentar novamente/);
-    assert.equal(telegramUploads.length, 0);
-    assert.deepEqual(savedBackgrounds.get(visitorId), lastBackground);
-
-    failGeneration = false;
-    failUpload = true;
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.match(replies.at(-1)!, /Podes tentar novamente/);
-    assert.equal(telegramUploads.length, 1);
-    assert.deepEqual(savedBackgrounds.get(visitorId), lastBackground);
-
-    const cancelledCreate = button('CRIAR IMAGEM');
-    await press(visitorId, button('Cancelar'));
-    assert.match(replies.at(-1)!, /Tarefa cancelada/);
-    assert.equal(await memory.exists(visitorId), false);
-    await press(visitorId, cancelledCreate);
-    assert.equal(callbackAnswers.at(-1)?.show_alert, true);
-    assert.equal(thumbnails.length, 2);
-    assert.deepEqual(savedBackgrounds.get(visitorId), lastBackground);
-  });
-
-  it('saves the background in delivery order when an earlier AI job finishes after a standard cover', async () => {
-    const standardBackground: ThumbnailBackground = { kind: 'gallery', id: 'gallery' };
+  it('saves the background in delivery order across overlapping AI deliveries', async () => {
+    const fastBackground: ThumbnailBackground = { kind: 'built-in' };
     const aiBackground: ThumbnailBackground = { kind: 'telegram', id: 'photo' };
     let finishAi!: () => void;
     const aiCanFinish = new Promise<void>(resolve => { finishAi = resolve; });
-    ai.start = () => ({
-      status: 'started', result: aiCanFinish.then(() => ({
-        status: 'ready' as const, png: Buffer.from('ai-thumbnail'), quality: 'accepted',
-      })),
-    });
+    ai.start = request => {
+      const first = aiRequests.length === 0;
+      aiRequests.push(request);
+      return {
+        status: 'started', result: (first ? aiCanFinish : Promise.resolve()).then(() => ({
+          status: 'ready', png: Buffer.from(first ? 'slow-cover' : 'fast-cover'), quality: 'accepted',
+        })),
+      };
+    };
     let beginWrite!: () => void;
     let releaseWrite!: () => void;
     const firstWriteStarted = new Promise<void>(resolve => { beginWrite = resolve; });
@@ -1094,20 +1002,18 @@ describe("Telegram permissions through Botgram", () => {
     await send(adminId, photo);
     await press(adminId, button('CRIAR IMAGEM'));
 
-    await send(adminId, '/pt_img Capa rápida');
-    await send(adminId, '/img_choose gallery');
-    const standardDelivery = press(adminId, button('CRIAR IMAGEM'));
+    await send(adminId, '/pt_img_ai Capa rápida');
+    await press(adminId, button('CRIAR IMAGEM'));
     await firstWriteStarted;
     finishAi();
     await setImmediate();
     assert.deepEqual(await Promise.all(telegramUploads.map(form => (form.get('photo') as File).text())),
-        [ 'thumbnail', 'ai-thumbnail' ]);
-    assert.deepEqual(writes, [ standardBackground ]);
+        [ 'fast-cover', 'slow-cover' ]);
+    assert.deepEqual(writes, [ fastBackground ]);
     releaseWrite();
-    await standardDelivery;
 
-    await send(adminId, '/pt_img Próxima capa');
-    assert.deepEqual(writes, [ standardBackground, aiBackground ]);
+    await send(adminId, '/pt_img_ai Próxima capa');
+    assert.deepEqual(writes, [ fastBackground, aiBackground ]);
     assert.deepEqual(savedBackgrounds.get(adminId), aiBackground);
     assert.equal(savedStyles.get(adminId)?.template, 'special');
     assert.deepEqual(reviewPhotos.at(-1)?.photo, uploadedBackground);
@@ -1148,7 +1054,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("allows cancellation only from the latest workflow prompt", async () => {
-    await send(visitorId, "/pt");
+    await send(visitorId, "/menu");
     const preview = button("Pré-visualizar meditação");
     await press(visitorId, preview);
     const oldCancel = button("Cancelar tarefa");
@@ -1163,52 +1069,43 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(await memory.exists(visitorId), false);
   });
 
-  it("only accepts one tap from the latest menu even when Telegram cannot remove old buttons", async () => {
+  it('only accepts one tap from the latest menu even when Telegram cannot remove old buttons', async () => {
     rejectKeyboardEdits = true;
-    await send(visitorId, "/menu");
-    const previousCover = button("Criar capa para YouTube");
-    await send(visitorId, "/menu");
-    const cover = button("Criar capa para YouTube");
-    const preview = button("Pré-visualizar meditação");
+    await send(adminId, '/menu');
+    const previousCover = button('Criar capa com IA');
+    await send(adminId, '/menu');
+    const cover = button('Criar capa com IA');
+    const preview = button('Pré-visualizar meditação');
     assert.deepEqual(keyboardEdits[0], {
-      chat_id: visitorId, message_id: previousCover.messageId, reply_markup: { inline_keyboard: [] },
+      chat_id: adminId, message_id: previousCover.messageId, reply_markup: { inline_keyboard: [] },
     });
 
-    await Promise.all([ press(visitorId, previousCover), press(visitorId, cover), press(visitorId, preview), press(visitorId, cover) ]);
+    await Promise.all([ press(adminId, previousCover), press(adminId, cover), press(adminId, preview), press(adminId, cover) ]);
     assert.deepEqual(callbackAnswers.map(answer => answer.show_alert), [ true, undefined, true, true ]);
-    assert.equal(await memory.getCommand(visitorId), "pt_img");
-    await send(visitorId, "Meditação de hoje");
-    await press(visitorId, preview);
+    assert.equal(await memory.getCommand(adminId), 'pt_img_ai');
+    await send(adminId, 'Meditação de hoje');
+    await press(adminId, preview);
     assert.equal(callbackAnswers.at(-1)?.show_alert, true);
-    assert.equal(await memory.getCommand(visitorId), 'pt_img');
-    assert.equal(thumbnails.length, 0);
+    assert.equal(await memory.getCommand(adminId), 'pt_img_ai');
+    assert.equal(aiRequests.length, 0);
     assert.equal(activity.length, 4);
   });
 
-  it("keeps the chat idle when sending the first workflow prompt fails", async () => {
-    await send(visitorId, "/menu");
+  it('keeps the chat idle when sending the first workflow prompt fails', async () => {
+    await send(adminId, '/menu');
     rejectNextPrompt = true;
-    await press(visitorId, button("Criar capa para YouTube"));
-    assert.equal(await memory.exists(visitorId), false);
-    await send(visitorId, text);
+    await press(adminId, button('Criar capa com IA'));
+    assert.equal(await memory.exists(adminId), false);
+    await send(adminId, text);
     assert.match(replies.at(-1)!, /youtu\.be\/example/);
-    assert.deepEqual(thumbnails, []);
+    assert.deepEqual(aiRequests, []);
   });
 
-  it("rechecks an editor's access when a current menu button is pressed", async () => {
+  it('rechecks editor access when a current menu button is pressed', async () => {
     await whitelist.add(editorId);
-    await send(editorId, "/menu");
-    await press(editorId, button("Imagens"));
-    const upload = button("Adicionar imagem à galeria");
-    await press(editorId, upload);
-    await Promise.all([ send(editorId, photo), send(editorId, "thumbnail-id") ]);
-    assert.equal(savedImages[0]?.file.id, "thumbnail-id");
-
-    for (const [ command, label ] of [
-      [ "/menu", "Publicar meditação no canal" ],
-      [ "/images", "Adicionar imagem à galeria" ],
-    ]) {
-      await send(editorId, command);
+    const editorActions = [ 'Publicar meditação no canal', 'Criar vídeo', 'Criar capa com IA' ];
+    for (const label of editorActions) {
+      await send(editorId, '/menu');
       const editorButton = button(label);
       await whitelist.remove(editorId);
       await press(editorId, editorButton);
@@ -1218,10 +1115,8 @@ describe("Telegram permissions through Botgram", () => {
     }
 
     await whitelist.remove(editorId);
-    await send(editorId, "/menu");
-    assert.ok(keyboard?.flat().every(key => key.text !== "Publicar meditação no canal"));
-    await press(editorId, button("Imagens"));
-    assert.ok(keyboard?.flat().every(key => key.callback_data !== upload.data));
+    await send(editorId, '/menu');
+    assert.ok(keyboard?.flat().every(key => !editorActions.includes(key.text)));
     assert.deepEqual(telegramMethods, []);
   });
 
@@ -1256,18 +1151,27 @@ describe("Telegram permissions through Botgram", () => {
     }
   });
 
-  it("allows ordinary formatting and thumbnail previews in production without a handle", async () => {
+  it('retires static covers and gallery commands for visitors and the admin', async () => {
     await send(visitorId, text);
-    await send(visitorId, "/pt_img Meditation");
-    await press(visitorId, button('CRIAR IMAGEM'));
-    assert.ok(replies.some(reply => reply.includes("[▶ YouTube]")));
-    assert.deepEqual(telegramMethods, [ "sendPhoto" ]);
-    assert.deepEqual(activity.map(user => user.id), [ visitorId, visitorId, visitorId ]);
+    assert.ok(replies.some(reply => reply.includes('[▶ YouTube]')));
     assert.equal(activity[0].username, undefined);
-    await send(visitorId, "/img_add");
-    await send(visitorId, "/pt_enviar");
+    for (const user of [ visitorId, adminId ]) {
+      for (const name of [ 'pt_img', ...retiredGalleryCommands ]) {
+        await send(user, '/' + name);
+        assert.match(replies.at(-1)!, /Comando desconhecido/);
+      }
+      assert.equal(await memory.exists(user), false);
+      await send(user, '/menu');
+      const labels = keyboard?.flat().map(key => key.text);
+      assert.ok(labels && !labels.includes('Imagens') && !labels.includes('Adicionar imagem à galeria'));
+      assert.equal(labels.includes('Criar capa com IA'), user === adminId);
+      await send(user, '/info');
+      assert.doesNotMatch(replies.at(-1)!, /\/(?:images|img_add|img_choose|chosen_img)\b/);
+    }
+    await send(visitorId, '/pt_enviar');
+    assert.match(replies.at(-1)!, /approved editors/);
     assert.equal(await memory.exists(visitorId), false);
-    assert.ok(replies.slice(-2).every(reply => reply.includes("approved editors")));
+    assert.deepEqual(telegramMethods, []);
   });
 
   it("blocks before recording activity or dispatching commands, even for an allowlisted sender", async () => {
@@ -1293,10 +1197,9 @@ describe("Telegram permissions through Botgram", () => {
 
   it("allows the admin to use editor commands without a whitelist entry", async () => {
     assert.deepEqual(await whitelist.fullList(), []);
-    await send(adminId, "/img_add");
-    assert.equal(await memory.exists(adminId), true);
-    await Promise.all([ send(adminId, photo), send(adminId, "thumbnail-id") ]);
-    assert.equal(savedImages[0]?.file.id, "thumbnail-id");
+    await send(adminId, '/pt_img_ai Uma capa');
+    assert.equal(await memory.getCommand(adminId), 'pt_img_ai');
+    assert.ok(button('CRIAR IMAGEM'));
     assert.deepEqual(await whitelist.fullList(), []);
   });
 
@@ -1338,15 +1241,10 @@ describe("Telegram permissions through Botgram", () => {
 
   it("keeps editor access after a handle changes or disappears", async () => {
     await whitelist.add(editorId);
-    await send(editorId, "/img_add", "old_handle");
-    await Promise.all([ send(editorId, photo, "new_handle"), send(editorId, "thumbnail-id") ]);
-    assert.equal(savedImages[0]?.file.id, "thumbnail-id");
-    assert.equal(await memory.exists(editorId), false);
-
-    await send(visitorId, "/img_add", "old_handle");
+    await send(visitorId, "/pt_enviar", "old_handle");
     assert.equal(await memory.exists(visitorId), false);
-    await send(editorId, "/pt_enviar");
-    await Promise.all([ send(editorId, audio), send(editorId, text) ]);
+    await send(editorId, "/pt_enviar", "old_handle");
+    await Promise.all([ send(editorId, audio, "new_handle"), send(editorId, text) ]);
     assert.deepEqual(telegramMethods, [ "sendAudio" ]);
     const upload = telegramUploads[0];
     assert.equal(upload.get("chat_id"), "@test_channel");
@@ -1362,7 +1260,6 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   const workflows = [
-    { command: "img_add", inputs: [ photo, "thumbnail-id" ] },
     { command: "pt_enviar", inputs: [ audio, text ] },
   ];
   for (const { command, inputs } of workflows) {
@@ -1375,7 +1272,6 @@ describe("Telegram permissions through Botgram", () => {
         await send(adminId, `/whitelist_rm ${ editorId }`);
         await send(editorId, inputs[1 - index]);
         assert.match(replies.at(-1)!, /approved editors/);
-        assert.deepEqual(savedImages, []);
         assert.deepEqual(telegramMethods, []);
         assert.equal(await memory.exists(editorId), false);
         await assert.rejects(stat(audioPath), { code: "ENOENT" });
@@ -1392,7 +1288,6 @@ describe("Telegram permissions through Botgram", () => {
       }) as Bot["fileLoad"];
       await send(editorId, inputs[0]);
       assert.match(replies.at(-1)!, /approved editors/);
-      assert.deepEqual(savedImages, []);
       assert.deepEqual(telegramMethods, []);
       assert.equal(await memory.exists(editorId), false);
       await assert.rejects(stat(audioPath), { code: "ENOENT" });
@@ -1401,12 +1296,12 @@ describe("Telegram permissions through Botgram", () => {
 
   it("clears an active upload when a new block prevents the next update from reaching it", async () => {
     await whitelist.add(editorId);
-    await send(editorId, "/img_add");
-    await send(editorId, photo);
+    await send(editorId, "/pt_enviar");
+    await send(editorId, audio);
     await blacklist.add(editorId);
-    await send(editorId, "thumbnail-id");
+    await send(editorId, text);
     assert.equal(await memory.exists(editorId), false);
     assert.equal(activity.length, 2);
-    assert.deepEqual(savedImages, []);
+    assert.deepEqual(telegramMethods, []);
   });
 });

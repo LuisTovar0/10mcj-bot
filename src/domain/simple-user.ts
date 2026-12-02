@@ -3,9 +3,9 @@ import UniqueEntityID from "./core/unique-entity-id";
 import type { ThumbnailStyle } from "./thumbnail-style";
 
 export type ThumbnailBackground =
-  | { kind: 'built-in' }
-  | { kind: 'gallery'; id: string }
-  | { kind: 'telegram'; id: string };
+    | { kind: 'built-in' }
+    | { kind: 'gallery'; id: string }
+    | { kind: 'telegram'; id: string };
 
 export interface SimpleUserProps {
   id: number;
@@ -31,10 +31,6 @@ export default class SimpleUser extends Entity<SimpleUserProps> {
 
   get chosenPhotoId() {
     return this.props.chosenPhotoId;
-  }
-
-  set chosenPhotoId(value: string | undefined) {
-    this.props.chosenPhotoId = value;
   }
 
   get lastThumbnailBackground() {

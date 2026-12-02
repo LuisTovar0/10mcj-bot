@@ -1,6 +1,6 @@
 import { Service } from "typedi";
 import IConvoMemoryService, {
-  AddImageData, Convo, Data, InfosForText, isAddImageData, isTextData, TextData,
+  Convo, Data, InfosForText, isTextData, TextData,
 } from "./interfaces/i-convo-memory.service";
 
 interface ConvoMemory {
@@ -92,30 +92,6 @@ export default class LocalConvoMemoryService implements IConvoMemoryService {
     const data = await this.getData(chatId);
     if (!isTextData(data)) return false;
     (this.memory[chatId].data as TextData).text = text;
-    return true;
-  }
-
-  //#endregion
-
-  //#region add image data
-  async getAddImageData(chatId: number): Promise<AddImageData | null | undefined> {
-    const data = await this.getData(chatId);
-    if (!data) return data;
-    if (!isAddImageData(data)) return undefined;
-    return data;
-  }
-
-  async setImg(chatId: number, img: Buffer): Promise<boolean> {
-    const data = await this.getAddImageData(chatId);
-    if (!data) return false;
-    (this.memory[chatId].data as AddImageData).image = img;
-    return true;
-  }
-
-  async setImgName(chatId: number, name: string): Promise<boolean> {
-    const data = await this.getAddImageData(chatId);
-    if (!data) return false;
-    (this.memory[chatId].data as AddImageData).name = name;
     return true;
   }
 

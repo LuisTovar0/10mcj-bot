@@ -1,30 +1,29 @@
 import moment from "moment";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { Inject, Service } from "typedi";
+import config from "../../../../config";
 import { filesFolder } from "../../../../config/constants";
-import type SimpleUser from "../../../../domain/simple-user";
-import type { ThumbnailBackground } from "../../../../domain/simple-user";
+import type { default as SimpleUser, ThumbnailBackground } from "../../../../domain/simple-user";
 import {
   defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
 } from "../../../../domain/thumbnail-style";
-import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
-import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
-import type IImageEditingService from "../../../../legacy/static-thumbnail/i-image-editing.service";
 import type IImageService from "../../../../legacy/gallery/i-image.service";
 import type ISimpleUserService from "../../../interfaces/i-simple-user.service";
-import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
-import type IConvoMemoryService from "../../interfaces/i-convo-memory.service";
-import type { Convo, ThumbnailDraft } from "../../interfaces/i-convo-memory.service";
-import type IListsService from "../../interfaces/i-lists.service";
+import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
+import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
 import BotError from "../../bot-error";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../../bot-menu";
-import type { PrivateChatUpdate } from "../../telegram-user-id";
+import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
+import type { default as IConvoMemoryService, Convo, ThumbnailDraft } from "../../interfaces/i-convo-memory.service";
+import type IListsService from "../../interfaces/i-lists.service";
+import { type PrivateChatUpdate } from "../../telegram-user-id";
 import * as textFormatting from "../../text-formatting.service";
 import type { Bot } from "../../types/botgram";
-import { backgroundLabel, thumbnailReview } from "./thumbnail-review";
+import { thumbnailReview } from "./thumbnail-review";
 
-const thumbnailCommands = [ 'pt_img', 'pt_img_ai' ] as const;
-type ThumbnailCommand = typeof thumbnailCommands[number];
+const thumbnailCommand = 'pt_img_ai';
+type ThumbnailCommand = typeof thumbnailCommand;
 type ThumbnailWorkflow = Convo & { command: ThumbnailCommand; data: { thumbnail: ThumbnailDraft } };
 
 const draftDateFormat = 'YYYY-MM-DD';
@@ -33,19 +32,15 @@ const bundledBackground: ThumbnailBackground = { kind: 'built-in' };
 const draftPrompts = {
   title: 'Envia o título que queres pôr na capa do vídeo.',
   date: 'Envia a nova data no formato DD/MM/AAAA.',
-  background: 'Envia uma foto para o fundo da capa ou escreve um identificador válido da galeria.',
+  background: 'Envia uma foto para o fundo da capa.',
   color: 'Escolhe uma cor para a linha ou escreve um nome (por exemplo, verde) ou um código hexadecimal (#33AA77).',
   tag: 'Envia o texto da etiqueta especial tal como queres que apareça na capa.',
 };
 const unavailableBackground = 'A imagem de fundo não está disponível.';
 const aiRetry = 'Não consegui criar a capa com IA. Tenta novamente daqui a pouco.';
 
-export function isThumbnailCommand(command: string): command is ThumbnailCommand {
-  return thumbnailCommands.some(candidate => candidate === command);
-}
-
 function isThumbnailWorkflow(convo: Convo | null): convo is ThumbnailWorkflow {
-  return !!convo && isThumbnailCommand(convo.command) && 'thumbnail' in convo.data;
+  return convo?.command === thumbnailCommand && 'thumbnail' in convo.data;
 }
 
 function photoHash(photo: Buffer): string {
@@ -56,17 +51,17 @@ function displayDate(date: string): string {
   return moment.utc(date, draftDateFormat, true).locale('pt-pt').format('DD MMMM YYYY');
 }
 
-export class ThumbnailCommands {
+@Service()
+export default class ThumbnailCommands {
   private readonly preferenceWrites = new Map<number, Promise<void>>();
 
   constructor(
-      private readonly listsService: IListsService,
-      private readonly convoService: IConvoMemoryService,
-      private readonly imageEditingService: IImageEditingService,
-      private readonly imageService: IImageService,
-      private readonly botUtils: IBotUtilsService,
-      private readonly simpleUserService: ISimpleUserService,
-      private readonly aiThumbnails: Pick<AiThumbnailService, 'state' | 'start'>,
+      @Inject(config.deps.service.lists.name) private readonly listsService: IListsService,
+      @Inject(config.deps.service.convoMemory.name) private readonly convoService: IConvoMemoryService,
+      @Inject(config.deps.service.image.name) private readonly imageService: Pick<IImageService, 'getById'>,
+      @Inject(config.deps.service.botUtils.name) private readonly botUtils: IBotUtilsService,
+      @Inject(config.deps.service.simpleUser.name) private readonly simpleUserService: ISimpleUserService,
+      @Inject(config.deps.service.aiThumbnails.name) private readonly aiThumbnails: Pick<AiThumbnailService, 'state' | 'start'>,
   ) {}
 
   get aiEnabled(): boolean {
@@ -74,16 +69,14 @@ export class ThumbnailCommands {
   }
 
   registerCommands(bot: Bot, menu: BotMenu, registerMenuAction: RegisterMenuAction): void {
-    for (const command of thumbnailCommands) {
-      registerMenuAction(command, msg => this.startThumbnail(bot, menu, msg, command), false);
-      bot.command(command, msg => this.startThumbnail(bot, menu, msg, command, msg.args().trim()));
-    }
+    registerMenuAction(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg), false);
+    bot.command(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg, msg.args().trim()));
 
     registerMenuAction('thumbnail_create', msg => this.confirmThumbnail(bot, menu, msg), false);
     for (const direction of [ 'prev', 'next' ] as const) {
       registerMenuAction(`thumbnail_${ direction }`, async msg => {
         const workflow = await this.activeThumbnail(msg);
-        if (workflow?.command !== 'pt_img_ai' || workflow.data.thumbnail.step !== 'review') return;
+        if (workflow?.data.thumbnail.step !== 'review') return;
         const page = (workflow.data.thumbnail.reviewPage ?? 0) + (direction === 'next' ? 1 : -1);
         await this.showReview(bot, menu, msg.chat.id, workflow, undefined, undefined, page);
       }, false);
@@ -128,20 +121,6 @@ export class ThumbnailCommands {
         await this.showReview(bot, menu, msg.chat.id, workflow);
       }, false);
     }
-
-    bot.command('img_choose', async (msg, reply) => {
-      const workflow = await this.activeThumbnail(msg);
-      if (!workflow) {
-        reply.text('Começa uma capa com /pt_img ou /pt_img_ai para escolheres uma imagem de fundo.');
-        return;
-      }
-      await this.changeBackground(bot, menu, msg.chat.id, workflow, { kind: 'gallery', id: msg.args().trim() });
-    });
-
-    bot.command('chosen_img', async (msg, reply) => {
-      const background = await this.defaultBackground(bot, await this.thumbnailUser(msg.chat.id));
-      reply.text(background ? `Fundo para a próxima capa: ${ backgroundLabel(background.source) }` : unavailableBackground);
-    });
   }
 
   async handleInput(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate,
@@ -183,8 +162,6 @@ export class ThumbnailCommands {
       case 'background':
         if (input.photoId) {
           await this.changeBackground(bot, menu, chatId, workflow, { kind: 'telegram', id: input.photoId });
-        } else if (input.text) {
-          await this.changeBackground(bot, menu, chatId, workflow, { kind: 'gallery', id: input.text });
         } else await this.promptForDraftField(menu, chatId, workflow, 'background');
         break;
       case 'review':
@@ -194,25 +171,16 @@ export class ThumbnailCommands {
     return true;
   }
 
-  private async startThumbnail(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate, command: ThumbnailCommand,
-                               args = ''): Promise<void> {
+  private async startThumbnail(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate, title = ''): Promise<void> {
     const chatId = msg.chat.id;
     const current = await this.convoService.wholeConvo(chatId);
-    const active = isThumbnailWorkflow(current) && current.command === command;
-    if (command === 'pt_img_ai') {
-      await this.listsService.ensureEditor(msg, active);
-      const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
-      if (unavailable) throw new BotError(unavailable);
-    }
-
-    const prefix = command === 'pt_img' ? /^\((\S*?)\)(?:\s+|$)/.exec(args) : null;
-    const offset = Number(prefix?.[1]);
-    const alignment = Number.isNaN(offset) ? undefined : offset;
-    const title = prefix && alignment !== undefined ? args.slice(prefix[0].length) : args;
+    const active = isThumbnailWorkflow(current);
+    await this.listsService.ensureEditor(msg, active);
+    const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
+    if (unavailable) throw new BotError(unavailable);
     if (active) {
       const draft = current.data.thumbnail;
       draft.specialTag ??= null;
-      if (alignment !== undefined) draft.alignment = alignment;
       if (title) draft.title = title;
       if (title && draft.step !== 'background') await this.showReview(bot, menu, chatId, current);
       else await this.showDraftStep(bot, menu, chatId, current);
@@ -222,10 +190,10 @@ export class ThumbnailCommands {
     const { day, month, year } = textFormatting.theDate();
     const date = moment.utc([ year, month - 1, day ]).format(draftDateFormat);
     const workflow: ThumbnailWorkflow = {
-      command,
+      command: thumbnailCommand,
       data: {
         thumbnail: {
-          title: title || undefined, date, alignment, specialTag: null, step: title ? 'review' : 'title',
+          title: title || undefined, date, specialTag: null, step: title ? 'review' : 'title',
         },
       },
     };
@@ -237,7 +205,7 @@ export class ThumbnailCommands {
     const workflow = await this.convoService.wholeConvo(msg.chat.id);
     if (!isThumbnailWorkflow(workflow)) return;
     workflow.data.thumbnail.specialTag ??= null;
-    if (workflow.command === 'pt_img_ai') await this.listsService.ensureEditor(msg, true);
+    await this.listsService.ensureEditor(msg, true);
     return workflow;
   }
 
@@ -258,9 +226,8 @@ export class ThumbnailCommands {
     const backLabel = field === 'tag' && !workflow.data.thumbnail.specialTag ? 'Usar regular' : 'Voltar à revisão';
     const back = field === 'date' || field === 'color' || field === 'tag' ? [ menuButton(backLabel, `thumbnail_${ field }_back`) ] : [];
     rows.push([ ...back, menuButton('Cancelar tarefa', 'cancel') ]);
-    if (workflow.command === 'pt_img_ai') await menu.updateThumbnailMenu(chatId, workflow, text, rows,
+    await menu.updateThumbnailMenu(chatId, workflow, text, rows,
         photo && { bytes: photo, hash: photoHash(photo) });
-    else await menu.send(chatId, text, rows, workflow);
   }
 
   private async loadBackground(bot: Bot, background: ThumbnailBackground): Promise<Buffer | undefined> {
@@ -296,10 +263,9 @@ export class ThumbnailCommands {
       return;
     }
 
-    const needsStyle = workflow.command === 'pt_img_ai' && !draft.style;
-    if (!draft.background || needsStyle) {
+    if (!draft.background || !draft.style) {
       const user = await this.thumbnailUser(chatId);
-      if (needsStyle) draft.style = { ...(user.lastAiThumbnailStyle ?? defaultThumbnailStyle) };
+      draft.style ??= { ...(user.lastAiThumbnailStyle ?? defaultThumbnailStyle) };
       if (!draft.background) {
         const resolved = await this.defaultBackground(bot, user);
         draft.background = resolved?.source;
@@ -311,25 +277,23 @@ export class ThumbnailCommands {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
     }
-    if (draft.style?.template === 'special' && !draft.specialTag) {
+    const style = draft.style;
+    if (style?.template === 'special' && !draft.specialTag) {
       await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
       return;
     }
 
-    const isAi = workflow.command === 'pt_img_ai';
     const review = thumbnailReview({
       title: draft.title,
       date: displayDate(draft.date),
       background: draft.background,
-      style: draft.style,
+      style: style ?? defaultThumbnailStyle,
       specialTag: draft.specialTag,
       notice,
-    }, isAi, page);
+    }, page);
     const hash = photoHash(photo);
-    if (isAi) {
-      await menu.updateThumbnailMenu(chatId, workflow, review.caption, review.rows, { bytes: photo, hash });
-      draft.reviewPage = review.page;
-    } else await menu.sendPhoto(chatId, photo, review.caption, review.rows, workflow);
+    await menu.updateThumbnailMenu(chatId, workflow, review.caption, review.rows, { bytes: photo, hash });
+    draft.reviewPage = review.page;
     draft.reviewedPhotoHash = hash;
     draft.step = 'review';
   }
@@ -349,11 +313,11 @@ export class ThumbnailCommands {
     const chatId = msg.chat.id;
     const workflow = await this.activeThumbnail(msg);
     if (!workflow) return;
-    const { step, title, background, alignment, reviewedPhotoHash, style, specialTag } = workflow.data.thumbnail;
+    const { step, title, background, reviewedPhotoHash, style, specialTag } = workflow.data.thumbnail;
     if (step !== 'review' || !title || !background) return;
 
     const photo = await this.loadBackground(bot, background);
-    if (workflow.command === 'pt_img_ai') await this.listsService.ensureEditor(msg, true);
+    await this.listsService.ensureEditor(msg, true);
     if (!photo?.length) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
@@ -364,54 +328,51 @@ export class ThumbnailCommands {
     }
 
     const date = displayDate(workflow.data.thumbnail.date);
-    if (workflow.command === 'pt_img_ai') {
-      const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
-      if (unavailable) {
-        await this.showReview(bot, menu, chatId, workflow, photo, unavailable);
-        return;
-      }
-      const confirmedStyle = { ...(style ?? defaultThumbnailStyle) };
-      const job = this.aiThumbnails.start({
-        title, date, style: confirmedStyle, specialTag,
-        acknowledge: () => this.botUtils.sendMessage(chatId, 'Vou criar a capa com IA.'),
-        background: async () => photo,
-      });
+    const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
+    if (unavailable) {
+      await this.showReview(bot, menu, chatId, workflow, photo, unavailable);
+      return;
+    }
+    const confirmedStyle = { ...(style ?? defaultThumbnailStyle) };
+    if (confirmedStyle.template === 'special' && !specialTag?.trim()) {
+      await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
+      return;
+    }
+    const job = this.aiThumbnails.start({
+      title, date, style: confirmedStyle, specialTag,
+      acknowledge: () => this.botUtils.sendMessage(chatId, 'Vou criar a capa com IA.'),
+      background: async () => photo,
+    });
+
+    if (job.status !== 'started') {
       if (job.status === 'missing-tag') {
         await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
-        return;
-      }
-      if (job.status !== 'started') {
+      } else {
         const notice = job.status === 'busy'
             ? 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.'
             : this.aiUnavailableMessage(job.status);
         await this.showReview(bot, menu, chatId, workflow, photo, notice);
-        return;
       }
-
-      // The chat can prepare another draft while the provider works.
-      void job.result.then(async result => {
-        if (result.status === 'failed') await this.botUtils.sendMessage(chatId, aiRetry);
-        else await this.deliverThumbnail(chatId, result.png, background, confirmedStyle,
-            result.quality === 'below-target' ? 'A melhor capa gerada ficou abaixo do objetivo de qualidade.' : undefined);
-      }).catch(async () => {
-        console.warn('[thumbnail-ai] failure=delivery');
-        await this.botUtils.sendMessage(chatId, 'Não consegui enviar a capa com IA. Tenta novamente daqui a pouco.');
-      }).catch(() => { console.warn('[thumbnail-ai] failure=notification'); });
-    } else {
-      try {
-        const thumbnail = await this.imageEditingService.generate(photo, date, title, { imgAlign: alignment });
-        await this.deliverThumbnail(chatId, thumbnail, background);
-      } catch {
-        await this.showReview(bot, menu, chatId, workflow, photo,
-            'Não consegui criar ou enviar a capa. Podes tentar novamente.');
-        return;
-      }
+      return;
     }
+
+    // The chat can prepare another draft while the provider works.
+    void job.result.then(async result => {
+      if (result.status === 'failed') {
+        await this.botUtils.sendMessage(chatId, aiRetry);
+      } else {
+        await this.deliverThumbnail(chatId, result.png, background, confirmedStyle,
+            result.quality === 'below-target' ? 'A melhor capa gerada ficou abaixo do objetivo de qualidade.' : undefined);
+      }
+    }).catch(async () => {
+      console.warn('[thumbnail-ai] failure=delivery');
+      await this.botUtils.sendMessage(chatId, 'Não consegui enviar a capa com IA. Tenta novamente daqui a pouco.');
+    }).catch(() => { console.warn('[thumbnail-ai] failure=notification'); });
     await this.convoService.delete(chatId);
   }
 
-  private async deliverThumbnail(chatId: number, thumbnail: Buffer, background: ThumbnailBackground,
-                                 style?: ThumbnailStyle, caption?: string): Promise<void> {
+  private async deliverThumbnail(chatId: number, thumbnail: Buffer,
+                                 background: ThumbnailBackground, style: ThumbnailStyle, caption?: string): Promise<void> {
     const form = new FormData();
     form.set('photo', new Blob([ new Uint8Array(thumbnail) ], { type: 'image/png' }), 'capa.png');
     form.set('chat_id', String(chatId));

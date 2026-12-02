@@ -1,9 +1,7 @@
 import { beforeEach, describe, it } from "mocha";
 import * as assert from "node:assert/strict";
 
-import {
-  ConvoError, InfosForText,
-} from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
+import { ConvoError, InfosForText } from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 
 describe("[Unit] Local conversation memory", () => {
@@ -21,44 +19,43 @@ describe("[Unit] Local conversation memory", () => {
     assert.deepEqual(await Promise.all([
       service.wholeConvo(chatId), service.getCommand(chatId), service.getData(chatId),
       service.getTextData(chatId), service.getText(chatId), service.hasAudio(chatId),
-      service.getAddImageData(chatId),
-    ]), Array(7).fill(null));
+    ]), Array(6).fill(null));
   });
 
   it("refuses updates to an unrecorded chat without creating it", async () => {
-    const image = Buffer.from([ 1, 2, 3 ]);
     const results = [
       await service.setData(chatId, { audio: false }),
       await service.setAudio(chatId, true), await service.setText(chatId, text),
-      await service.setImg(chatId, image), await service.setImgName(chatId, "Photo"),
     ];
 
-    assert.deepEqual(results, Array(5).fill(false));
+    assert.deepEqual(results, Array(3).fill(false));
     assert.equal(await service.exists(chatId), false);
   });
 
   it("keeps conversations isolated between chats and service instances", async () => {
     await service.set(chatId, { command: "text", data: { audio: false } });
-    await service.set(otherChatId, { command: "image", data: { name: "Other photo" } });
+    await service.set(otherChatId, { command: "video", data: { video: { photo: "Other photo" } } });
     assert.equal(await service.setData(chatId, { audio: true, text }), true);
 
     assert.equal(await service.getCommand(chatId), "text");
     assert.deepEqual(await service.wholeConvo(chatId), { command: "text", data: { audio: true, text } });
-    assert.deepEqual(await service.wholeConvo(otherChatId), { command: "image", data: { name: "Other photo" } });
+    assert.deepEqual(await service.wholeConvo(otherChatId), {
+      command: "video", data: { video: { photo: "Other photo" } },
+    });
     assert.equal(await new LocalConvoMemoryService().exists(chatId), false);
   });
 
   it("replaces the previous command and data when a conversation restarts", async () => {
     await service.set(chatId, { command: "text", data: { audio: true, text } });
-    await service.set(chatId, { command: "image", data: {} });
+    await service.set(chatId, { command: "video", data: { video: {} } });
 
-    assert.deepEqual(await service.wholeConvo(chatId), { command: "image", data: {} });
+    assert.deepEqual(await service.wholeConvo(chatId), { command: "video", data: { video: {} } });
     assert.equal(await service.getText(chatId), undefined);
   });
 
   it("deletes only the selected chat and tolerates repeated deletion", async () => {
     await service.set(chatId, { command: "text", data: { audio: false } });
-    await service.set(otherChatId, { command: "image", data: {} });
+    await service.set(otherChatId, { command: "video", data: { video: {} } });
     await service.delete(chatId);
     await service.delete(chatId);
 
@@ -83,31 +80,20 @@ describe("[Unit] Local conversation memory", () => {
     assert.equal(await service.getCommand(chatId), "text");
   });
 
-  it("does not apply text updates to an image conversation", async () => {
-    await service.set(chatId, { command: "image", data: { name: "Photo", image: Buffer.from([ 1, 2, 3 ]) } });
+  it("does not apply text updates to a video conversation", async () => {
+    await service.set(chatId, { command: "video", data: { video: { photo: "Photo" } } });
 
     assert.equal(await service.getTextData(chatId), undefined);
     assert.equal(await service.getText(chatId), undefined);
     assert.equal(await service.hasAudio(chatId), undefined);
     assert.equal(await service.setText(chatId, text), false);
     assert.equal(await service.setAudio(chatId, true), false);
-    assert.deepEqual(await service.getData(chatId), { name: "Photo", image: Buffer.from([ 1, 2, 3 ]) });
-  });
-
-  it("builds image data in stages and preserves the name when replacing an image", async () => {
-    const image = Buffer.from([ 1, 2, 3 ]);
-    await service.set(chatId, { command: "image", data: {} });
-
-    assert.equal(await service.setImgName(chatId, "Photo"), true);
-    assert.equal(await service.setImg(chatId, image), true);
-    assert.deepEqual(await service.getAddImageData(chatId), { name: "Photo", image });
-    assert.equal(await service.setImg(chatId, Buffer.from([ 4, 5 ])), true);
-    assert.deepEqual(await service.getAddImageData(chatId), { name: "Photo", image: Buffer.from([ 4, 5 ]) });
+    assert.deepEqual(await service.getData(chatId), { video: { photo: "Photo" } });
   });
 
   it("clears only the affected conversation when creating a ConvoError", async () => {
     await service.set(chatId, { command: "text", data: { audio: false } });
-    await service.set(otherChatId, { command: "image", data: {} });
+    await service.set(otherChatId, { command: "video", data: { video: {} } });
 
     const error = await ConvoError.new(service, chatId, "reading text");
 

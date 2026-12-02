@@ -14,10 +14,6 @@ const config = {
         name: 'ImageService',
         path: './legacy/gallery/image.service',
       } as Dep,
-      imageEditing: {
-        name: 'CanvasService',
-        path: './legacy/static-thumbnail/canvas.service',
-      } as Dep,
       aiThumbnails: {
         name: 'AiThumbnailService',
         path: './service/thumbnail/ai-thumbnail.service',
@@ -52,7 +48,7 @@ const config = {
       } as Dep,
       imageCommands: {
         name: 'ImageCommands',
-        path: './service/telegram-bot/commands/images/image.commands',
+        path: './service/telegram-bot/commands/images/thumbnail.commands',
       } as Dep,
       bot: {
         name: 'BotService',

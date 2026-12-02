@@ -1,7 +1,7 @@
 import { describe, it } from 'mocha';
 import * as assert from 'node:assert/strict';
 import {
-  InfosForText, isAddImageData, isInfosForText, isTextData,
+  InfosForText, isInfosForText, isTextData,
 } from "../../../../src/service/telegram-bot/interfaces/i-convo-memory.service";
 
 describe('[Unit] Convo Memory general functions', () => {
@@ -89,33 +89,6 @@ describe('[Unit] Convo Memory general functions', () => {
           audio: 1, text: { telegram: '', signal: '', date: '', descr1: '', descr2: '' },
         }), false));
 
-  });
-
-  describe('isAddImageData', () => {
-    it('accepts an unfinished image conversation', () => {
-      assert.equal(isAddImageData({}), true);
-      assert.equal(isAddImageData({ name: 'Morning' }), true);
-      assert.equal(isAddImageData({ image: Buffer.from([ 1, 2, 3 ]) }), true);
-      assert.equal(isAddImageData({ name: 'Morning', image: Buffer.alloc(0) }), true);
-    });
-
-    it('rejects absent data', () => {
-      assert.equal(isAddImageData(undefined), false);
-      assert.equal(isAddImageData(null), false);
-    });
-
-    it('rejects invalid images', () => {
-      for (const image of [ null, false, 123, {} ]) {
-        assert.equal(isAddImageData({ image }), false, `image=${ JSON.stringify(image) }`);
-      }
-    });
-
-    it('rejects invalid names with and without an image', () => {
-      for (const name of [ null, 123, false, {} ]) {
-        assert.equal(isAddImageData({ name }), false, `name=${ JSON.stringify(name) }`);
-        assert.equal(isAddImageData({ name, image: Buffer.from([ 1 ]) }), false, `name=${ JSON.stringify(name) }`);
-      }
-    });
   });
 
 });

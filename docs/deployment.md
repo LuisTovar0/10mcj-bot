@@ -149,5 +149,5 @@ See Fly's [app configuration](https://fly.io/docs/reference/configuration/) and
    ```
 
 4. Start the new release. It uses `telegram-whitelist` and `telegram-blacklist`. Use designated
-   test accounts to verify an ordinary user can format text and preview a thumbnail, an editor
-   can complete an approved workflow, and a blocked user gets denied before activity is recorded.
+   test accounts to verify an ordinary user can format text and preview a meditation, an editor
+   can create an AI cover when generation is enabled, and a blocked user gets denied before activity is recorded.

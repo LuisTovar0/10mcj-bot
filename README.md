@@ -12,12 +12,11 @@ captioned audio for Telegram and a version of the text you can forward on Signal
 
 ### Create a cover
 
-1. Start with `/pt_img <title>`. For an AI cover, the admin and approved editors can use
-   `/pt_img_ai <title>` or **Criar capa com IA** in the Images menu when
+1. The admin and approved editors can use `/pt_img_ai <title>` or **Criar capa com IA** when
    [AI thumbnail credentials](docs/docker.md#ai-thumbnail-credentials) are configured.
    If you omit the title or start from the menu, the bot asks for it.
 2. Review the title, date, and background. You can edit the title, tap **Alterar data** and enter
-   a date as `DD/MM/YYYY`, or send a photo or gallery ID to change the background.
+   a date as `DD/MM/YYYY`, or tap **Alterar imagem** and send a new photo.
 3. Press **CRIAR IMAGEM** to generate the cover.
 
 <details>
@@ -29,10 +28,9 @@ or special template. **Cor da linha** offers yellow and blue presets and accepts
 such as `verde` or `#33AA77`. Your next AI draft uses the layout, template, and line color from
 your last successfully delivered AI cover. Your first AI draft uses a regular vertical layout and a blue line.
 
-The bot suggests the background from your last successfully delivered cover for either command.
-If that background is unavailable, it tries your previous gallery choice and then the bundled
-`rapaz.jpg`. Use `/chosen_img` to check the suggested background or `/img_choose <ID>` to change
-the background of an active draft.
+The bot shows the suggested background in the review. It uses the background from your last
+successfully delivered cover, a previously saved gallery choice if available, or the bundled
+`rapaz.jpg`.
 
 </details>
 
@@ -46,10 +44,10 @@ to retry with the saved inputs. Use `/cancel` to stop before upload begins.
 
 ### Editor and admin permissions
 
-In production, anyone can preview a meditation or a cover unless the admin has blocked them.
-The admin and approved editors can add gallery photos with `/img_add` and publish meditations with
-`/pt_enviar` when a Telegram channel is configured (`CHANNEL`). In development, only the admin and
-approved editors have access. A block takes precedence over a grant.
+In production, anyone can preview a meditation unless the admin has blocked them.
+The admin and approved editors can publish meditations with `/pt_enviar` when a Telegram channel
+is configured (`CHANNEL`). In development, only the admin and approved editors have access.
+A block takes precedence over a grant.
 Editors can get their own Telegram user ID from [@userinfobot](https://t.me/userinfobot) and send it
 to the admin. Usernames can change without affecting permissions.
 

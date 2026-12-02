@@ -1,10 +1,9 @@
-import type IConvoMemoryService from "./interfaces/i-convo-memory.service";
-import type { Convo } from "./interfaces/i-convo-memory.service";
+import type { default as IConvoMemoryService, Convo } from "./interfaces/i-convo-memory.service";
 import type { PrivateChatUpdate } from "./telegram-user-id";
 import type { Bot } from "./types/botgram";
 import type { InlineKeyboardButton, Message } from "./types/model";
 
-type MenuAction = 'menu' | 'info' | 'pt_testar' | 'pt_enviar' | 'pt_img' | 'pt_img_ai' | 'images' | 'img_add'
+type MenuAction = 'menu' | 'info' | 'pt_testar' | 'pt_enviar' | 'pt_img_ai'
     | 'cancel' | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
     | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_tag' | 'thumbnail_tag_back' | 'thumbnail_layout'
     | 'thumbnail_template' | 'video'
@@ -39,21 +38,6 @@ export class BotMenu {
 
   async send(chatId: number, text: string, rows: MenuButton[][], workflow?: Convo): Promise<void> {
     const message: Message = await this.bot.reply(chatId).inlineKeyboard(rows).text(text).then();
-    this.setKeyboard(chatId, message.id, rows, workflow);
-  }
-
-  async sendPhoto(chatId: number, photo: Buffer, caption: string, rows: MenuButton[][],
-                  workflow: Convo): Promise<void> {
-    const upload = photoUpload(photo);
-    if (caption.length > 1024) {
-      await this.bot.reply(chatId).photo(upload).then();
-      // Telegram allows more text in messages than in photo captions.
-      const parts = caption.match(/[\s\S]{1,2000}/gu)!;
-      for (const part of parts.slice(0, -1)) await this.bot.reply(chatId).text(part).then();
-      await this.send(chatId, parts.at(-1)!, rows, workflow);
-      return;
-    }
-    const message: Message = await this.bot.reply(chatId).inlineKeyboard(rows).photo(upload, caption).then();
     this.setKeyboard(chatId, message.id, rows, workflow);
   }
 

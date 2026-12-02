@@ -49,20 +49,6 @@ export default interface IConvoMemoryService {
 
   //#endregion
 
-  //#region add image data
-  /**
-   * If chat isn't being recorded, returns null.<br/>
-   * If data isn't present, or if it isn't AddImageData, returns undefined.
-   */
-  getAddImageData(chatId: number): Promise<AddImageData | null | undefined>;
-
-  setImg(chatId: number, img: Buffer): Promise<boolean>;
-
-  setImgName(chatId: number, name: string): Promise<boolean>;
-
-  //#endregion
-
-
 }
 
 export interface InfosForText {
@@ -86,27 +72,6 @@ export function isInfosForText(v: any): v is InfosForText {
       && (td2 === 'string' || td2 === 'undefined');
 }
 
-export interface AddImageData {
-  image?: Buffer;
-  name?: string;
-}
-
-export function isAddImageData(v: any): v is AddImageData {
-  if (!v) return false;
-  const aid = v as AddImageData;
-  // noinspection SuspiciousTypeOfGuard
-  const nameIsValid = aid.name === undefined || (typeof aid.name === 'string');
-  if (!aid.image)
-    return aid.image === undefined && nameIsValid;
-
-  try {
-    Buffer.from(aid.image);
-    return nameIsValid;
-  } catch (e) {
-    return false;
-  }
-}
-
 export interface TextData {
   audio: boolean;
   text?: InfosForText;
@@ -125,7 +90,6 @@ export interface ThumbnailDraft {
   specialTag: string | null;
   title?: string;
   date: string;
-  alignment?: number;
   background?: ThumbnailBackground;
   reviewedPhotoHash?: string;
   reviewPage?: number;
@@ -136,7 +100,7 @@ export interface VideoDraft {
   photo?: string;
 }
 
-export type Data = TextData | AddImageData | { thumbnail: ThumbnailDraft } | { video: VideoDraft };
+export type Data = TextData | { thumbnail: ThumbnailDraft } | { video: VideoDraft };
 
 export interface Convo {
   command: string;

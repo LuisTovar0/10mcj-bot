@@ -6,14 +6,14 @@ interface ThumbnailReviewDetails {
   title: string;
   date: string;
   background: ThumbnailBackground;
-  style?: ThumbnailStyle;
+  style: ThumbnailStyle;
   specialTag: string | null;
   notice?: string;
 }
 
 const emptyTag = '(vazia)';
 
-export function backgroundLabel(source: ThumbnailBackground): string {
+function backgroundLabel(source: ThumbnailBackground): string {
   switch (source.kind) {
     case 'built-in':
       return 'Imagem incluída (rapaz.jpg)';
@@ -24,7 +24,7 @@ export function backgroundLabel(source: ThumbnailBackground): string {
   }
 }
 
-export function thumbnailReview(details: ThumbnailReviewDetails, isAi: boolean, requestedPage: number) {
+export function thumbnailReview(details: ThumbnailReviewDetails, requestedPage: number) {
   const { title, date, background, style, specialTag, notice } = details;
   const summary = [ notice, `Título: ${ title }`, `Data: ${ date }`, `Fundo: ${ backgroundLabel(background) }` ]
       .filter(Boolean);
@@ -34,25 +34,21 @@ export function thumbnailReview(details: ThumbnailReviewDetails, isAi: boolean, 
   ];
   const backgroundButton = menuButton('Alterar imagem', 'thumbnail_background');
   const cancelButton = menuButton('Cancelar', 'cancel');
-  let italicStart: number | undefined;
-  if (style) {
-    const { layout, template, separatorColor } = style;
-    const lineLabel = separatorColor === separatorColors.blue ? 'Azul'
-        : separatorColor === separatorColors.yellow ? 'Amarela' : separatorColor;
-    const tagLabel = 'Etiqueta de dia especial: ';
-    summary.push(`Modelo: ${ layout === 'vertical' ? 'Vertical' : 'Horizontal' }`);
-    if (specialTag === null) italicStart = summary.join('\n').length + 1 + tagLabel.length;
-    summary.push(`${ tagLabel }${ specialTag ?? emptyTag }`, `Linha separadora: ${ lineLabel }`);
+  const { layout, template, separatorColor } = style;
+  const lineLabel = separatorColor === separatorColors.blue ? 'Azul'
+      : separatorColor === separatorColors.yellow ? 'Amarela' : separatorColor;
+  const tagLabel = 'Etiqueta de dia especial: ';
+  summary.push(`Modelo: ${ layout === 'vertical' ? 'Vertical' : 'Horizontal' }`);
+  const italicStart = specialTag === null ? summary.join('\n').length + 1 + tagLabel.length : undefined;
+  summary.push(`${ tagLabel }${ specialTag ?? emptyTag }`, `Linha separadora: ${ lineLabel }`);
 
-    rows.push([ backgroundButton, menuButton('Cor da linha', 'thumbnail_color') ],
-        [ menuButton(layout === 'vertical' ? 'Usar horizontal' : 'Usar vertical', 'thumbnail_layout'),
-          menuButton(template === 'regular' ? 'Usar especial' : 'Usar regular', 'thumbnail_template') ]);
-    if (template === 'special') rows.push([ menuButton('Alterar etiqueta', 'thumbnail_tag') ]);
-    rows.push([ cancelButton ]);
-  } else rows.push([ backgroundButton, cancelButton ]);
+  rows.push([ backgroundButton, menuButton('Cor da linha', 'thumbnail_color') ],
+      [ menuButton(layout === 'vertical' ? 'Usar horizontal' : 'Usar vertical', 'thumbnail_layout'),
+        menuButton(template === 'regular' ? 'Usar especial' : 'Usar regular', 'thumbnail_template') ]);
+  if (template === 'special') rows.push([ menuButton('Alterar etiqueta', 'thumbnail_tag') ]);
+  rows.push([ cancelButton ]);
 
   const caption = summary.join('\n');
-  if (!isAi) return { caption, rows, page: 0 };
 
   const pages = splitThumbnailCaption(caption, italicStart);
   const page = Math.max(0, Math.min(requestedPage, pages.length - 1));
