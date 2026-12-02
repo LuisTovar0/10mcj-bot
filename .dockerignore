@@ -8,13 +8,13 @@
 !src/
 !src/**
 !files/
-!files/Rockwell-Bold.ttf
+!files/legacy-thumbnail-pieces/Rockwell-Bold.ttf
 !files/animation.mp4
-!files/forma-data.png
-!files/forma.png
+!files/legacy-thumbnail-pieces/forma-data.png
+!files/legacy-thumbnail-pieces/forma.png
 !files/index.html
 !files/rapaz.jpg
-!files/symbol.png
+!files/legacy-thumbnail-pieces/symbol.png
 !files/thumbnail-examples/
 !files/thumbnail-examples/**
 **/.env

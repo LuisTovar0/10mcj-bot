@@ -12,11 +12,11 @@ const config = {
     service: {
       image: {
         name: 'ImageService',
-        path: './service/image.service',
+        path: './legacy/gallery/image.service',
       } as Dep,
       imageEditing: {
         name: 'CanvasService',
-        path: './service/thumbnail/canvas.service',
+        path: './legacy/static-thumbnail/canvas.service',
       } as Dep,
       aiThumbnails: {
         name: 'AiThumbnailService',

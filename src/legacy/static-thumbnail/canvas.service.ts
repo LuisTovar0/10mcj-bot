@@ -1,15 +1,15 @@
 import { createCanvas, loadImage, registerFont } from 'canvas';
 import { Service } from "typedi";
 
-import IImageEditingService, { ImageEditingOptions } from "./interfaces/i-image-editing.service";
+import IImageEditingService, { ImageEditingOptions } from "./i-image-editing.service";
 
 @Service()
 export default class CanvasService implements IImageEditingService {
 
-  private readonly filesFolder = './files';
+  private readonly filesFolder = './files/legacy-thumbnail-pieces';
 
   constructor() {
-    registerFont('./files/Rockwell-Bold.ttf', { family: 'Rockwell', style: 'bold' });
+    registerFont(`${ this.filesFolder }/Rockwell-Bold.ttf`, { family: 'Rockwell', style: 'bold' });
   }
 
   async generate(photoSrc: Buffer, dateTxt: string, title: string, options?: ImageEditingOptions) {

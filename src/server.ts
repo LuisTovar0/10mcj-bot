@@ -5,7 +5,7 @@ import { Container } from "typedi";
 
 import config from "./config";
 import { filesFolder } from "./config/constants";
-import IImageService from "./service/interfaces/i-image.service";
+import type IImageService from "./legacy/gallery/i-image.service";
 import IBotUtilsService from "./service/telegram-bot/interfaces/i-bot-utils.service";
 
 const htmlHeaders = { 'Content-Type': 'text/html; charset=utf-8' };

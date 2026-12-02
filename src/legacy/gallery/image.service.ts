@@ -1,8 +1,8 @@
 import { Inject, Service } from "typedi";
-import config from "../config";
-import ImageDto from "../dto/image.dto";
-import IImageRepo from "../persistence/repos/interfaces/i-image.repo";
-import IImageService from "./interfaces/i-image.service";
+import config from "../../config";
+import ImageDto from "../../dto/image.dto";
+import IImageRepo from "../../persistence/repos/interfaces/i-image.repo";
+import IImageService from "./i-image.service";
 
 @Service()
 export default class ImageService implements IImageService {

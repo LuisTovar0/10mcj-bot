@@ -9,8 +9,8 @@ import {
 } from "../../../../domain/thumbnail-style";
 import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
 import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
-import type IImageEditingService from "../../../thumbnail/interfaces/i-image-editing.service";
-import type IImageService from "../../../interfaces/i-image.service";
+import type IImageEditingService from "../../../../legacy/static-thumbnail/i-image-editing.service";
+import type IImageService from "../../../../legacy/gallery/i-image.service";
 import type ISimpleUserService from "../../../interfaces/i-simple-user.service";
 import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
 import type IConvoMemoryService from "../../interfaces/i-convo-memory.service";

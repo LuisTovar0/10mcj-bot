@@ -4,7 +4,7 @@ import { describe, it } from 'mocha';
 import * as assert from 'node:assert/strict';
 import { filesFolder } from "../../../../src/config/constants";
 
-import CanvasService from "../../../../src/service/thumbnail/canvas.service";
+import CanvasService from "../../../../src/legacy/static-thumbnail/canvas.service";
 
 describe('[Unit] Canvas Service', function () {
   this.timeout(20_000);
