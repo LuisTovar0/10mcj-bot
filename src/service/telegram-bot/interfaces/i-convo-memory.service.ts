@@ -1,3 +1,4 @@
+import type { MeditationDraft } from '../commands/meditation.commands';
 import type { ThumbnailBackground } from "../../../domain/simple-user";
 import type { ThumbnailStyle } from "../../../domain/thumbnail-style";
 
@@ -100,7 +101,7 @@ export interface VideoDraft {
   photo?: string;
 }
 
-export type Data = TextData | { thumbnail: ThumbnailDraft } | { video: VideoDraft }
+export type Data = { meditation: MeditationDraft } | TextData | { thumbnail: ThumbnailDraft } | { video: VideoDraft }
     | { adminAction: 'whitelist_add' | 'whitelist_rm' | 'blacklist_add' | 'blacklist_rm' };
 
 export interface Convo {

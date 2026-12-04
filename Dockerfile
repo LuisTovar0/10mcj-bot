@@ -34,6 +34,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && tar -xzf codex.tar.gz \
     && install -m 0755 "codex-${arch}-unknown-linux-musl" /usr/local/bin/codex
 
+FROM base AS whisper
+RUN apt-get update && apt-get install -y --no-install-recommends curl cmake g++ make \
+    && curl --retry 3 -fsSL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/4979e04f5dcaccb36057e059bbaed8a2f5288315 -o source.tgz \
+    && echo "ec8e33f4c838ed459ad0a23da255c0262f150a6f54839a17e504ddf1495305d5  source.tgz" | sha256sum -c - \
+    && tar xf source.tgz --strip-components=1 \
+    && cmake -B out -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF \
+    && cmake --build out --config Release --target whisper-cli -j2 \
+    && curl --retry 3 -fsSL https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin -o ggml-base.bin \
+    && echo "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  ggml-base.bin" | sha256sum -c -
+
 FROM base AS runtime
 
 ENV NODE_ENV=production \
@@ -51,6 +61,8 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build --chown=bun:bun /app/build ./build
+COPY --from=whisper /app/out/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /app/ggml-base.bin /opt/whisper/ggml-base.bin
 COPY --from=codex-cli /usr/local/bin/codex /usr/local/bin/codex
 COPY --chown=bun:bun package.json ./
 COPY --chown=bun:bun files ./files
@@ -83,6 +95,7 @@ RUN bun run typecheck && bun run test
 FROM runtime AS production
 
 RUN test "$(id -u)" -ne 0 \
+    && whisper-cli --help >/dev/null 2>&1 \
     && test "$(codex --version)" = 'codex-cli 0.172.0' \
     && bun --no-env-file -e 'const fs = require("node:fs"); const dir = "files/thumbnail-examples"; const images = fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isFile() && /\.(?:jpe?g|png)$/i.test(entry.name)); const isGuide = entry => entry.name.toLowerCase() === "instructions.jpg"; if (!images.some(isGuide)) throw new Error("Missing thumbnail design guide"); if (images.every(isGuide)) throw new Error("Missing thumbnail examples"); for (const entry of images) fs.accessSync(`${dir}/${entry.name}`, fs.constants.R_OK);'
 

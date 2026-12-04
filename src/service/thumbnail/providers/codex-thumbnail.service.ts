@@ -218,7 +218,7 @@ export default class CodexThumbnailService implements AiThumbnailProvider {
   }
 }
 
-function isChatGptLoginCache(json: string): boolean {
+export function isChatGptLoginCache(json: string): boolean {
   try {
     const cache = JSON.parse(json);
     return (cache.auth_mode === 'chatgpt' || cache.auth_mode === undefined) && !cache.OPENAI_API_KEY

@@ -6,6 +6,7 @@ import { botCommands, commandList, type CommandName, isCommandName, type Registe
 import BotError from "./bot-error";
 import { BotMenu, menuButton, type MenuHandler, menuPrefix, type RegisterMenuAction } from "./bot-menu";
 import type ThumbnailCommands from "./commands/images/thumbnail.commands";
+import { MeditationCommands } from "./commands/meditation.commands";
 import { VideoCommands } from "./commands/video.commands";
 import IBotUtilsService from "./interfaces/i-bot-utils.service";
 import IBotService from "./interfaces/i-bot.service";
@@ -24,6 +25,7 @@ const botgram = require("botgram");
 export default class BotService implements IBotService {
 
   private readonly pendingByChat = new Map<number, Promise<void>>();
+  private readonly meditations: MeditationCommands;
   private readonly videos: VideoCommands;
 
   constructor(
@@ -36,6 +38,7 @@ export default class BotService implements IBotService {
       @Inject(config.deps.service.video.name) renderer: IVideoService,
       @Inject(config.deps.service.mediaQuota.name) quota: MediaQuota,
   ) {
+    this.meditations = new MeditationCommands(convoService, listsService, botUtils, (id, work) => this.inChat(id, work));
     this.videos = new VideoCommands(convoService, listsService, botUtils, renderer, quota, (id, work) => this.inChat(id, work));
   }
 
@@ -135,6 +138,7 @@ export default class BotService implements IBotService {
     this.pt.registerCommands(menu, registerMenuAction);
     this.listsService.registerCommands(registerCommand);
     this.imageCommands.registerCommands(bot, menu, registerCommand, registerMenuAction);
+    this.meditations.register(menu, registerMenuAction);
     this.videos.register(menu, registerMenuAction);
 
     const menuKeyboard = async (update: PrivateChatUpdate) => {
@@ -142,6 +146,7 @@ export default class BotService implements IBotService {
         [ menuButton('Pré-visualizar meditação', 'pt_testar') ],
       ];
       if (await this.listsService.canEdit(update)) {
+        if (this.meditations.enabled) rows.push([ menuButton('Meditações', 'pt_meditacoes') ]);
         if (this.imageCommands.aiEnabled) rows.push([ menuButton('Criar capa com IA', 'pt_img_ai') ]);
         rows.push([ menuButton('Criar vídeo', 'pt_video') ]);
         if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
@@ -208,6 +213,11 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
 
     registerCommand('mystatus', async (msg, reply) => {
       const convo = await this.convoService.wholeConvo(msg.chat.id);
+      if (convo?.command === 'pt_meditacoes') {
+        await this.listsService.ensureEditor(msg, true);
+        reply.text('Tarefa em curso: /pt_meditacoes.');
+        return;
+      }
       reply.text(JSON.stringify(convo || {}, null, 3));
     });
 
@@ -252,6 +262,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
         await this.convoService.delete(msg.chat.id);
         return;
       }
+      if (await this.meditations.handleInput(msg, menu)) return;
       if (!await this.videos.handleInput(msg, menu)) return next();
     });
 
@@ -315,6 +326,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
   }
 
   private async cancelWorkflow(chatId: number, menu: BotMenu): Promise<void> {
+    this.meditations.cancel(chatId);
     this.videos.cancel(chatId);
     const active = await this.convoService.exists(chatId);
     await this.botUtils.deleteUserData(chatId);
@@ -336,6 +348,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
         if (checkButton && !checkButton()) return;
         const admission = await this.listsService.admission(sender.id);
         if (admission !== 'allowed' && await this.convoService.exists(chatId)) {
+          this.meditations.cancel(chatId);
           this.videos.cancel(chatId);
           await this.botUtils.deleteUserData(chatId);
         }

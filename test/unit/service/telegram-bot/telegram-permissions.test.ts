@@ -18,6 +18,8 @@ import type IInRequestService from "../../../../src/service/interfaces/i-in-requ
 import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
 import type IVideoService from "../../../../src/service/interfaces/i-video.service";
 import { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
+import { TagSuggestions } from "../../../../src/service/meditations/media";
+import { MeditationSite } from "../../../../src/service/meditations/site";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
 import { theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
@@ -104,6 +106,8 @@ describe("Telegram permissions through Botgram", () => {
   const testEnv = {
     RUNNING_ENV: "test", DB_TYPE: "mongodb", BOT_TOKEN: "test-token", ADMIN_CHAT_ID: String(adminId),
     CHANNEL: "test_channel",
+    MEDITATIONS_URL: "https://meditations.example.invalid", MEDITATIONS_USERNAME: "fixture-editor",
+    MEDITATIONS_PASSWORD: "fixture-password",
   };
   const previousEnv = new Map(Object.keys(testEnv).map(key => [ key, process.env[key] ]));
   const originalFetch = globalThis.fetch;
@@ -438,6 +442,74 @@ describe("Telegram permissions through Botgram", () => {
     return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
   }
 
+  it('restricts the meditations menu and rechecks access on navigation, uploads and confirmation', async () => {
+    await send(visitorId, '/pt_meditacoes');
+    assert.match(replies.at(-1)!, /approved editors/);
+    await send(adminId, '/pt_meditacoes');
+    assert.ok(button('Obter meditação'));
+    await send(adminId, '/cancel');
+    assert.equal(await memory.exists(adminId), false);
+
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_meditacoes');
+    const get = button('Obter meditação');
+    await whitelist.remove(editorId);
+    await press(editorId, get);
+    assert.equal(await memory.exists(editorId), false);
+
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_meditacoes');
+    await press(editorId, button('Alterar imagem'));
+    const record = { date: '2031-02-01', id: '1', title: 'Título', author: 'Autor' };
+    await memory.setData(editorId, { meditation: { step: 'photo', page: 0, date: record.date, record } });
+    await whitelist.remove(editorId);
+    await send(editorId, photo);
+    assert.equal(await memory.exists(editorId), false);
+    assert.deepEqual(downloadedFiles, []);
+
+    await whitelist.add(editorId);
+    await send(editorId, '/pt_meditacoes');
+    await memory.setData(editorId, {
+      meditation: {
+        step: 'imageReview', page: 0, record, date: record.date, file: 'photo',
+      },
+    });
+    await send(editorId, 'review');
+    const confirm = button('Confirmar');
+    await whitelist.remove(editorId);
+    await press(editorId, confirm);
+    await press(editorId, confirm);
+    assert.equal(await memory.exists(editorId), false);
+    assert.deepEqual(downloadedFiles, []);
+    assert.ok(callbackAnswers.at(-1)?.show_alert);
+  });
+
+  it('submits a meditation image confirmation once when its keyboard button is tapped twice', async () => {
+    const replaceImage = MeditationSite.prototype.replaceImage;
+    let submissions = 0;
+    MeditationSite.prototype.replaceImage = async (_record, _image, authorize) => {
+      await authorize();
+      submissions++;
+    };
+    try {
+      await whitelist.add(editorId);
+      await send(editorId, '/pt_meditacoes');
+      const record = { date: '2031-02-01', id: '1', title: 'Título', author: 'Autor' };
+      await memory.setData(editorId, {
+        meditation: { step: 'imageReview', page: 0, record, date: record.date, file: 'photo' },
+      });
+      await send(editorId, 'review');
+      const confirm = button('Confirmar');
+      await Promise.all([ press(editorId, confirm), press(editorId, confirm) ]);
+      assert.equal(submissions, 1);
+      assert.deepEqual(downloadedFiles, [ 'photo' ]);
+      assert.equal(await memory.exists(editorId), false);
+      assert.ok(callbackAnswers.at(-1)?.show_alert);
+    } finally {
+      MeditationSite.prototype.replaceImage = replaceImage;
+    }
+  });
+
   it('lists general commands by permission and preserves the AI draft buttons', async () => {
     const listed = (name: string) => new RegExp(`(?:^|[ ,])/${ name }(?: |,|$)`, 'm');
     const localized = /(?:^|[ ,])\/(?:pt|en|fr|es|de)_/m;
@@ -477,6 +549,63 @@ describe("Telegram permissions through Botgram", () => {
     await blacklist.add(editorId);
     await send(editorId, '/pt');
     assert.match(replies.at(-1)!, /blacklisted/);
+  });
+
+  it('starts meditation commands directly and preserves other active drafts', async () => {
+    const upcoming = MeditationSite.prototype.upcoming;
+    const choices = MeditationSite.prototype.choices;
+    const audio = MeditationSite.prototype.audio;
+    const enabled = Object.getOwnPropertyDescriptor(TagSuggestions.prototype, 'enabled')!;
+    let requestedDate = '';
+    MeditationSite.prototype.upcoming = async () => [];
+    MeditationSite.prototype.choices = async () => ({ authors: [], tags: [] });
+    MeditationSite.prototype.audio = async date => {
+      requestedDate = date;
+      throw new Error('test');
+    };
+    Object.defineProperty(TagSuggestions.prototype, 'enabled', { ...enabled, get: () => true });
+    try {
+      await send(visitorId, '/pt_med_get');
+      assert.match(replies.at(-1)!, /approved editors/);
+      await whitelist.add(editorId);
+
+      await send(editorId, '/pt_med_get');
+      assert.match(replies.at(-1)!, /Escolhe amanhã/);
+      await send(editorId, '/cancel');
+      await send(editorId, '/pt_med_list');
+      assert.match(replies.at(-1)!, /Não há meditações/);
+      await send(editorId, '/pt_med_get');
+      assert.match(replies.at(-1)!, /Escolhe amanhã/);
+      assert.ok(button('Cancelar'));
+      const active = await memory.wholeConvo(editorId);
+      await send(editorId, '/pt_med_image');
+      assert.match(replies.at(-1)!, /tarefa em curso/);
+      assert.equal(await memory.wholeConvo(editorId), active);
+      await send(editorId, '/cancel');
+
+      await send(editorId, '/pt_med_image');
+      assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
+      await send(editorId, '/cancel');
+      await send(editorId, '/pt_med_publish');
+      assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
+      await send(editorId, '/cancel');
+      await send(editorId, '/pt_med_suggest');
+      assert.match(replies.at(-1)!, /MP3/);
+      await send(editorId, '/cancel');
+      await send(editorId, '/pt_med_tomorrow');
+      assert.match(requestedDate, /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(await memory.exists(editorId), false);
+
+      await send(editorId, '/pt_img_ai Uma capa');
+      await send(editorId, '/pt_med_get');
+      assert.match(replies.at(-1)!, /tarefa em curso/);
+      assert.equal(await memory.getCommand(editorId), 'pt_img_ai');
+    } finally {
+      MeditationSite.prototype.upcoming = upcoming;
+      MeditationSite.prototype.choices = choices;
+      MeditationSite.prototype.audio = audio;
+      Object.defineProperty(TagSuggestions.prototype, 'enabled', enabled);
+    }
   });
 
   it('keeps thumbnail configuration on buttons', async () => {
@@ -522,7 +651,7 @@ describe("Telegram permissions through Botgram", () => {
     await send(adminId, '/pt_menu');
     assert.ok(button('Pré-visualizar meditação'));
     assert.ok(!keyboard?.flat().some(key => key.text === 'Publicar meditação no canal'));
-    for (const command of [ '/info', '/help', '/info_pt', '/pt_enviar', '/menu', '/video' ]) {
+    for (const command of [ '/info', '/help', '/info_pt', '/pt_enviar', '/menu', '/video', '/meditacoes', '/med_get' ]) {
       await send(adminId, command);
       assert.match(replies.at(-1)!, /Comando desconhecido/);
     }

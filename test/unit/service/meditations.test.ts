@@ -1,0 +1,85 @@
+import { JSDOM, VirtualConsole } from 'jsdom';
+import { describe, it } from 'mocha';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cleanAudio, selectedTags } from '../../../src/service/meditations/media';
+import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
+import { formValues, Session } from '../../../src/service/meditations/session';
+import { detailAudio } from '../../../src/service/meditations/site';
+import { textPages } from '../../../src/service/telegram-bot/commands/meditation.commands';
+
+describe('Portuguese meditation tools', () => {
+  it('uses the Lisbon calendar across midnight, daylight saving transitions and year end', () => {
+    assert.equal(lisbonDay(new Date('2026-07-01T22:59:59Z')), '2026-07-01');
+    assert.equal(lisbonDay(new Date('2026-07-01T23:00:00Z')), '2026-07-02');
+    assert.equal(lisbonDay(new Date('2026-10-24T23:30:00Z'), 1), '2026-10-26');
+    assert.equal(lisbonDay(new Date('2026-12-31T23:59:59Z'), 1), '2027-01-01');
+    assert.equal(parseDate('29/02/2027'), undefined);
+    assert.equal(parseDate('2/3/2027'), undefined);
+    assert.equal(displayDate(parseDate('29/02/2028')!), '29/02/2028');
+  });
+
+  it('shows every item exactly once within the Telegram page budget', () => {
+    const lines = Array.from({ length: 250 }, (_, i) => '#' + i + ' · Uma meditação');
+    const pages = textPages(lines, 120);
+    assert.ok(pages.length > 10);
+    assert.ok(pages.every(p => p.length <= 120));
+    assert.deepEqual(pages.flatMap(p => p.split('\n\n')), lines);
+  });
+
+  it('requires every selected ID to be unique and in the catalog', () => {
+    const catalog = [ { id: 'b', name: 'Oração' }, { id: 'x', name: 'Fé' } ];
+    for (const bad of [ null, {}, { ids: [] }, { ids: [ 1 ] }, { ids: [ 'b', 'z' ] }, { ids: [ 'x', 'x' ] } ]) {
+      assert.throws(() => selectedTags(bad, catalog), /seleção válida/);
+    }
+    assert.deepEqual(selectedTags({ ids: [ 'x', 'b' ] }, catalog), [ 'Fé', 'Oração' ]);
+  });
+
+  it('replays successful form controls including repeated, nested and unknown fields', () => {
+    const dom = new JSDOM(`<form><input name="token" value="current"><select multiple name="tag[]">
+      <option selected value="a">A</option><option selected value="b">B</option></select>
+      <textarea name="notes">one &amp; two</textarea><input type="checkbox" name="published" checked value="1">
+      <input type="checkbox" name="delete" value="1"><input name="nested[0][field]" value="">
+      <fieldset disabled><input name="disabled" value="x"></fieldset><input type="file" name="audio"></form>`,
+        { virtualConsole: new VirtualConsole() });
+    try {
+      assert.deepEqual(Array.from(formValues(dom.window.document.forms[0])), [
+        [ 'token', 'current' ], [ 'tag[]', 'a' ], [ 'tag[]', 'b' ], [ 'notes', 'one & two' ], [ 'published', '1' ], [ 'nested[0][field]', '' ],
+      ]);
+    } finally { dom.window.close(); }
+  });
+
+  it('restricts destinations to the configured HTTPS origin and keeps failures generic', async () => {
+    const origin = 'https://meditations.example.invalid';
+    const session = new Session({ url: origin, username: 'editor-fixture', password: 'private-fixture' });
+    try {
+      assert.equal(session.url('/pt/login').href, origin + '/pt/login');
+      for (const target of [ 'http://meditations.example.invalid/', '//other.example.invalid/', 'https://x@meditations.example.invalid/' ]) {
+        assert.throws(() => session.url(target), error => error instanceof Error && !error.message.includes('example.invalid'));
+      }
+      assert.throws(() => session.label(origin + '/secret'), /consultar/);
+    } finally { await session.close(); }
+  });
+
+  it('reports missing audio even when other downloads are present on the detail page', () => {
+    const url = 'https://meditations.example.invalid/pt/admin/podcast/1';
+    const dom = new JSDOM('<a download href="/cover.jpg">Capa</a><a href="/related.mp3">Material relacionado</a>', { url });
+    try {
+      assert.throws(() => detailAudio(dom.window.document, url), /não tem áudio/);
+      dom.window.document.body.innerHTML += '<audio><source src="/media/audio.mp3"></audio>';
+      assert.equal(detailAudio(dom.window.document, url), new URL('/media/audio.mp3', url).href);
+    } finally { dom.window.close(); }
+  });
+
+  it('strips embedded audio tags and cover streams from the outgoing MP3', async () => {
+    const audio = execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=200',
+      '-t', '0.1', '-metadata', 'artist=private-fixture', '-f', 'mp3', 'pipe:1' ]);
+    const result = await cleanAudio(audio, AbortSignal.timeout(10_000));
+    const data = Buffer.from(await result.arrayBuffer());
+    const probe = JSON.parse(execFileSync('ffprobe', [ '-v', 'error', '-show_streams', '-show_format', '-of', 'json', 'pipe:0' ],
+        { input: data }).toString());
+    assert.deepEqual(probe.streams.map((s: { codec_name: string }) => s.codec_name), [ 'mp3' ]);
+    assert.equal(probe.format.tags, undefined);
+    assert.ok(!data.includes('private-fixture'));
+  });
+});
