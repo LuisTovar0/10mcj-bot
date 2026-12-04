@@ -1,5 +1,4 @@
 import { createWriteStream, openAsBlob } from "node:fs";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fetchChecked } from "../../fetch-checked";
 import { type VideoInput, VideoInputError } from "../../interfaces/i-video.service";
@@ -47,7 +46,7 @@ export async function downloadVideoInput(api: IBotUtilsService, input: VideoInpu
   const download = await fetchChecked(`${ api.filesUrl }/${ file.result.file_path }`, 'Telegram download', { signal });
   if (!download.body) throw new Error('Missing Telegram download');
   let bytes = 0;
-  await pipeline(Readable.fromWeb(download.body), async function* (chunks) {
+  await pipeline(download.body, async function* (chunks) {
     for await (const chunk of chunks) {
       bytes += chunk.length;
       checkInputSize(input, bytes);
