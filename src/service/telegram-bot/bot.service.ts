@@ -16,6 +16,7 @@ import type MediaQuota from "./media-quota";
 import { type PrivateChatUpdate, privateSender } from "./telegram-user-id";
 import * as textFormatting from "./text-formatting.service";
 import { Bot, ReplyQueue } from "./types/botgram";
+import type { messageCommand } from "./types/model";
 
 const botgram = require("botgram");
 
@@ -59,11 +60,33 @@ export default class BotService implements IBotService {
 
     const menuActions = new Map<string, MenuHandler>();
     const registered = new Set<CommandName>();
+    const commandHandlers = new Map<CommandName, Parameters<RegisterCommand>[1]>();
+    const invokeCommand = async (name: CommandName, update: PrivateChatUpdate, args = '') => {
+      const handler = commandHandlers.get(name);
+      if (!handler) return;
+      const msg = { ...update, command: name, args: () => args } as messageCommand;
+      await handler(msg, bot.reply(update.chat.id), () => {});
+    };
     const registerCommand: RegisterCommand = (name, handler) => {
       const metadata = botCommands[name];
       const aliases = 'aliases' in metadata ? metadata.aliases : [];
       bot.command(name, ...aliases, handler);
       registered.add(name);
+      commandHandlers.set(name, handler);
+      if (!menuActions.has(`${ menuPrefix }${ name }`)) {
+        menuActions.set(`${ menuPrefix }${ name }`, async update => {
+          if (name === 'whitelist_add' || name === 'whitelist_rm' || name === 'blacklist_add' || name === 'blacklist_rm') {
+            if (!this.listsService.isAdmin(update)) throw new BotError('Not allowed.');
+            const active = await this.convoService.wholeConvo(update.chat.id);
+            if (active) return menu.prompt(update.chat.id, active, `Já tens uma tarefa em curso (/${ active.command }). Termina-a ou cancela-a antes de começar outra.`);
+            const workflow = { command: name, data: { adminAction: name } };
+            await menu.prompt(update.chat.id, workflow, 'Envia o ID do utilizador do Telegram.');
+            await this.convoService.set(update.chat.id, workflow);
+            return;
+          }
+          await invokeCommand(name, update);
+        });
+      }
     };
     const registerMenuAction: RegisterMenuAction = (action, handler, slashCommand = true) => {
       menuActions.set(`${ menuPrefix }${ action }`, handler);
@@ -124,6 +147,17 @@ export default class BotService implements IBotService {
         if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
       }
       rows.push([ menuButton('Ajuda', 'pt_info') ]);
+      rows.push([ menuButton('Comandos disponíveis', 'pt'), menuButton('Estado da tarefa', 'mystatus') ]);
+      rows.push([ menuButton('Cancelar tarefa', 'cancel'), menuButton('Boas-vindas', 'start') ]);
+      rows.push([ menuButton('Outros idiomas', 'en') ]);
+      if (config.runningEnv !== 'production') rows.push([ menuButton('Diagnóstico', 'debug') ]);
+      if (this.listsService.isAdmin(update)) {
+        rows.push([ menuButton('Relatório de atividade', 'report') ]);
+        rows.push([ menuButton('Adicionar editor', 'whitelist_add'), menuButton('Remover editor', 'whitelist_rm') ]);
+        rows.push([ menuButton('Listar editores', 'whitelist_all') ]);
+        rows.push([ menuButton('Bloquear utilizador', 'blacklist_add'), menuButton('Desbloquear utilizador', 'blacklist_rm') ]);
+        rows.push([ menuButton('Listar bloqueados', 'blacklist_all') ]);
+      }
       return rows;
     };
 
@@ -207,6 +241,17 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
 
     //#region message treatment
     bot.all(async (msg, _reply, next) => {
+      const active = await this.convoService.wholeConvo(msg.chat.id);
+      if (active && 'adminAction' in active.data) {
+        if (!this.listsService.isAdmin(msg)) throw new BotError('Not allowed.');
+        if (msg.type !== 'text') {
+          await menu.prompt(msg.chat.id, active, 'Envia o ID do utilizador do Telegram.');
+          return;
+        }
+        await invokeCommand(active.data.adminAction, msg, msg.text.trim());
+        await this.convoService.delete(msg.chat.id);
+        return;
+      }
       if (!await this.videos.handleInput(msg, menu)) return next();
     });
 

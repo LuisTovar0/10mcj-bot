@@ -100,7 +100,8 @@ export interface VideoDraft {
   photo?: string;
 }
 
-export type Data = TextData | { thumbnail: ThumbnailDraft } | { video: VideoDraft };
+export type Data = TextData | { thumbnail: ThumbnailDraft } | { video: VideoDraft }
+    | { adminAction: 'whitelist_add' | 'whitelist_rm' | 'blacklist_add' | 'blacklist_rm' };
 
 export interface Convo {
   command: string;

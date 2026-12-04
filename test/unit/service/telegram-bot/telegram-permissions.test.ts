@@ -490,6 +490,29 @@ describe("Telegram permissions through Botgram", () => {
     assert.ok(button('CRIAR IMAGEM'));
   });
 
+  it('exposes administrative commands in the menu and asks for IDs safely', async () => {
+    await send(visitorId, '/pt_menu');
+    assert.ok(!keyboard?.flat().some(key => key.text === 'Adicionar editor'));
+    await send(adminId, '/pt_menu');
+    await press(adminId, button('Adicionar editor'));
+    assert.match(replies.at(-1)!, /ID do utilizador/);
+    await send(adminId, 'invalid');
+    assert.match(replies.at(-1)!, /positive Telegram user ID/);
+    assert.equal(await memory.exists(adminId), true);
+    await send(adminId, String(editorId));
+    assert.equal(await whitelist.contains(editorId), true);
+    assert.equal(await memory.exists(adminId), false);
+
+    await send(adminId, '/pt_menu');
+    await press(adminId, button('Listar editores'));
+    assert.match(replies.at(-1)!, new RegExp(String(editorId)));
+    await send(adminId, '/pt_menu');
+    await press(adminId, button('Remover editor'));
+    await send(adminId, '/cancel');
+    assert.equal(await whitelist.contains(editorId), true);
+    assert.equal(await memory.exists(adminId), false);
+  });
+
   it('omits unavailable channel publishing and opens the walkthrough through its command and menu button', async () => {
     const withoutChannel = botgram(testEnv.BOT_TOKEN, { autodetect: false });
     withoutChannel.stop();
