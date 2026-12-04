@@ -86,7 +86,7 @@ export default class BotService implements IBotService {
       const data = query.data ?? '';
       const answer = (accepted: boolean) => {
         query.answer(accepted ? {} : {
-          text: 'Este botão já não está disponível. Usa os botões mais recentes ou abre /menu.',
+          text: 'Este botão já não está disponível. Usa os botões mais recentes ou abre /pt_menu.',
           alert: true,
         }, error => {
           if (error) console.error('Could not acknowledge a Telegram button press.');
@@ -120,17 +120,17 @@ export default class BotService implements IBotService {
       ];
       if (await this.listsService.canEdit(update)) {
         if (this.imageCommands.aiEnabled) rows.push([ menuButton('Criar capa com IA', 'pt_img_ai') ]);
-        rows.push([ menuButton('Criar vídeo', 'video') ]);
+        rows.push([ menuButton('Criar vídeo', 'pt_video') ]);
         if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
       }
-      rows.push([ menuButton('Ajuda', 'info') ]);
+      rows.push([ menuButton('Ajuda', 'pt_info') ]);
       return rows;
     };
 
     const showMenu: MenuHandler = async update => {
       await menu.send(update.chat.id, 'O que queres fazer?', await menuKeyboard(update));
     };
-    registerMenuAction('menu', showMenu);
+    registerMenuAction('pt_menu', showMenu);
     registerCommand('pt', async (msg, reply) => {
       const role = this.listsService.isAdmin(msg) ? 'admin' : await this.listsService.canEdit(msg) ? 'editor' : 'visitor';
       await reply.text(commandList(registered, role, {
@@ -150,7 +150,7 @@ export default class BotService implements IBotService {
 \u{1F1EB}\u{1F1F7} Bienvenue, ami administrateur de @dixminutesavecjesus!
 \u{1F1E9}\u{1F1EA} Willkommen, kollege des @zehnmmj!
 
-Escolhe uma opção abaixo ou usa /menu. Usa /pt para veres os comandos disponíveis e /cancel para cancelares uma tarefa.
+Escolhe uma opção abaixo ou usa /pt_menu. Usa /pt para veres os comandos gerais e /cancel para cancelares uma tarefa.
 Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg));
     });
 
@@ -164,13 +164,13 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           'A próxima capa com IA começa com o modelo e a cor da última capa com IA que recebeste.\n\n' +
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
           'Para mudar o fundo, toca em Alterar imagem e envia uma foto. O bot volta a sugerir o fundo da última capa que recebeste.\n\n' +
-          'Para criar um vídeo, escolhe Criar vídeo ou usa /video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
-          'Usa /pt para veres os comandos disponíveis, /menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
+          'Para criar um vídeo, escolhe Criar vídeo ou usa /pt_video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
+          'Usa /pt para veres os comandos gerais, /pt_menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
           'O bot regista a tua atividade para contar as interações. Para ajuda, fala com @tovawr.',
-          [ [ menuButton('Voltar ao menu', 'menu') ] ],
+          [ [ menuButton('Voltar ao menu', 'pt_menu') ] ],
       );
     };
-    registerMenuAction('info', showHelp);
+    registerMenuAction('pt_info', showHelp);
 
     registerCommand('mystatus', async (msg, reply) => {
       const convo = await this.convoService.wholeConvo(msg.chat.id);
@@ -180,7 +180,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
     //#endregion
 
     registerCommand('en', (msg, reply) => {
-      reply.html(`<b><i>Not implemented</i></b>\n/info`);
+      reply.html(`<b><i>Not implemented</i></b>\n/pt_info`);
       reply.text(`\u{1F937}\u{200D}\u{2642}\u{FE0F}`);
     });
 
@@ -202,7 +202,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       reply.text(textFormatting.inRequestsToString(await this.inRequestService.getLastWeekRequests()));
     });
 
-    bot.command(msg => menu.send(msg.chat.id, 'Comando desconhecido.', [ [ menuButton('Abrir menu', 'menu') ] ]));
+    bot.command(msg => menu.send(msg.chat.id, 'Comando desconhecido.', [ [ menuButton('Abrir menu', 'pt_menu') ] ]));
     //#endregion
 
     //#region message treatment
@@ -215,7 +215,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       const exists = await this.convoService.exists(chatId);
       if (!exists) {
         // a command has not been used
-        await menu.send(chatId, 'Para usar este áudio, escolhe uma tarefa no menu e volta a enviá-lo.', [ [ menuButton('Abrir menu', 'menu') ] ]);
+        await menu.send(chatId, 'Para usar este áudio, escolhe uma tarefa no menu e volta a enviá-lo.', [ [ menuButton('Abrir menu', 'pt_menu') ] ]);
         return;
       }
 
@@ -231,7 +231,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       const chatId = msg.chat.id;
       const exists = await this.convoService.exists(chatId);
       if (!exists) {
-        await menu.send(chatId, 'Para usar esta imagem, escolhe uma tarefa no menu e volta a enviá-la.', [ [ menuButton('Abrir menu', 'menu') ] ]);
+        await menu.send(chatId, 'Para usar esta imagem, escolhe uma tarefa no menu e volta a enviá-la.', [ [ menuButton('Abrir menu', 'pt_menu') ] ]);
         return;
       }
 
@@ -252,7 +252,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           return;
         } catch (e) {
           if (e instanceof BotError) throw e;
-          await menu.send(chatId, 'Não consegui formatar esse texto. Abre o menu para escolher uma tarefa.', [ [ menuButton('Abrir menu', 'menu') ] ]);
+          await menu.send(chatId, 'Não consegui formatar esse texto. Abre o menu para escolher uma tarefa.', [ [ menuButton('Abrir menu', 'pt_menu') ] ]);
           return;
         }
       }
@@ -261,7 +261,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
       if (this.pt.isPtCommand(command))
         await this.pt.handleText(msg, reply, menu);
       else if (!await this.imageCommands.handleInput(bot, menu, msg, { text: msg.text.trim() }))
-        reply.text(`Command incompatible with media. Use /info to learn how to use the bot.`);
+        reply.text(`Command incompatible with media. Use /pt_info to learn how to use the bot.`);
     });
 
     bot.message(msg => this.imageCommands.handleInput(bot, menu, msg));
@@ -273,7 +273,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
     this.videos.cancel(chatId);
     const active = await this.convoService.exists(chatId);
     await this.botUtils.deleteUserData(chatId);
-    await menu.send(chatId, active ? 'Tarefa cancelada.' : 'Não tens nenhuma tarefa em curso.', [ [ menuButton('Voltar ao menu', 'menu') ] ]);
+    await menu.send(chatId, active ? 'Tarefa cancelada.' : 'Não tens nenhuma tarefa em curso.', [ [ menuButton('Voltar ao menu', 'pt_menu') ] ]);
   }
 
   private async handlePrivateUpdate(update: PrivateChatUpdate, reply: ReplyQueue, menu: BotMenu,

@@ -15,11 +15,11 @@ import { checkInputSize, downloadVideoInput, videoUpload } from "./video-files";
 
 const askAudio = 'Envia o ficheiro de áudio da meditação como áudio no Telegram.';
 const askPhoto = 'Áudio recebido. Agora envia a foto que queres mostrar no vídeo.';
-const retry = 'O rascunho está guardado. Usa /video para tentar novamente.';
+const retry = 'O rascunho está guardado. Usa /pt_video para tentar novamente.';
 type VideoConvo = Convo & { data: { video: VideoDraft } };
 
 function isVideo(convo: Convo | null): convo is VideoConvo {
-  return convo?.command === 'video' && 'video' in convo.data;
+  return convo?.command === 'pt_video' && 'video' in convo.data;
 }
 
 export class VideoCommands {
@@ -30,11 +30,11 @@ export class VideoCommands {
               private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
   register(menu: BotMenu, register: RegisterMenuAction) {
-    register('video', async msg => {
+    register('pt_video', async msg => {
       await this.lists.ensureEditor(msg);
       const convo = await this.convos.wholeConvo(msg.chat.id);
       if (isVideo(convo)) return this.advance(msg, menu, convo);
-      await startWorkflow(this.convos, menu, msg.chat.id, { command: 'video', data: { video: {} } }, askAudio);
+      await startWorkflow(this.convos, menu, msg.chat.id, { command: 'pt_video', data: { video: {} } }, askAudio);
     });
   }
 
@@ -83,7 +83,7 @@ export class VideoCommands {
       const slot = await this.quota.reserve(sender.id, 'video');
       if (slot.status === 'denied') {
         this.active = undefined;
-        await menu.prompt(chatId, convo, `${ slot.notice } Usa /video para tentar novamente com este rascunho.`);
+        await menu.prompt(chatId, convo, `${ slot.notice } Usa /pt_video para tentar novamente com este rascunho.`);
         return;
       }
       reservation = slot.reservation;
@@ -144,7 +144,7 @@ export class VideoCommands {
         if (convo !== await this.convos.wholeConvo(chatId)) return;
         if (!await this.lists.canEdit(msg)) {
           await this.convos.delete(chatId);
-          await menu.send(chatId, 'Já não tens permissão para criar vídeos.', [ [ menuButton('Voltar ao menu', 'menu') ] ]);
+          await menu.send(chatId, 'Já não tens permissão para criar vídeos.', [ [ menuButton('Voltar ao menu', 'pt_menu') ] ]);
           return;
         }
         await this.quota.deliver(reservation, () => this.api.apiMethod('sendVideo', form, signal), signal);

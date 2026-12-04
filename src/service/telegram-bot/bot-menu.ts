@@ -2,12 +2,12 @@ import type { default as IConvoMemoryService, Convo } from "./interfaces/i-convo
 import type { PrivateChatUpdate } from "./telegram-user-id";
 import type { Bot } from "./types/botgram";
 import type { InlineKeyboardButton, Message } from "./types/model";
+import type { CommandName } from "./bot-commands";
 
-type MenuAction = 'menu' | 'info' | 'pt_testar' | 'pt_enviar' | 'pt_img_ai'
-    | 'cancel' | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
+type MenuAction = CommandName | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
     | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_tag' | 'thumbnail_tag_back' | 'thumbnail_layout'
-    | 'thumbnail_template' | 'video'
-    | 'thumbnail_color' | 'thumbnail_blue' | 'thumbnail_yellow' | 'thumbnail_prev' | 'thumbnail_next';
+    | 'thumbnail_template' | 'thumbnail_color' | 'thumbnail_blue' | 'thumbnail_yellow' | 'thumbnail_prev'
+    | 'thumbnail_next';
 type MenuButton = InlineKeyboardButton & { callback_data: string };
 export type MenuHandler = (update: PrivateChatUpdate) => Promise<void>;
 export type RegisterMenuAction = (action: MenuAction, handler: MenuHandler, slashCommand?: boolean) => void;

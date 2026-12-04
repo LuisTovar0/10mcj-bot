@@ -438,16 +438,18 @@ describe("Telegram permissions through Botgram", () => {
     return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
   }
 
-  it('lists the registered commands available to each user and preserves the AI draft buttons', async () => {
+  it('lists general commands by permission and preserves the AI draft buttons', async () => {
     const listed = (name: string) => new RegExp(`(?:^|[ ,])/${ name }(?: |,|$)`, 'm');
+    const localized = /(?:^|[ ,])\/(?:pt|en|fr|es|de)_/m;
     await send(visitorId, '/pt');
     const visitorCommands = replies.at(-1)!;
-    for (const name of [ 'pt', 'menu', 'help', 'info_pt', 'pt_testar', 'de' ]) {
+    for (const name of [ 'pt', 'start', 'cancel', 'mystatus', 'en', 'fr', 'es', 'de' ]) {
       assert.match(visitorCommands, listed(name));
     }
-    for (const name of [ 'pt_img', 'pt_img_ai', 'video', 'pt_enviar', 'report', 'blacklist_all', 'debug', ...retiredGalleryCommands ]) {
+    for (const name of [ 'info', 'help', 'info_pt', 'menu', 'video', 'report', 'blacklist_all', 'debug', ...retiredGalleryCommands ]) {
       assert.doesNotMatch(visitorCommands, listed(name));
     }
+    assert.doesNotMatch(visitorCommands, localized);
     assert.match(visitorCommands, /ainda por implementar/);
 
     await whitelist.add(editorId);
@@ -456,9 +458,8 @@ describe("Telegram permissions through Botgram", () => {
     const draft = await memory.wholeConvo(editorId);
     await send(editorId, '/pt');
     const editorCommands = replies.at(-1)!;
-    for (const name of [ 'pt_img_ai', 'video', 'pt_enviar' ]) {
-      assert.match(editorCommands, listed(name));
-    }
+    assert.match(editorCommands, listed('cancel'));
+    assert.doesNotMatch(editorCommands, localized);
     assert.doesNotMatch(editorCommands, listed('report'));
     for (const name of retiredGalleryCommands) assert.doesNotMatch(editorCommands, listed(name));
     assert.equal(await memory.wholeConvo(editorId), draft);
@@ -469,37 +470,51 @@ describe("Telegram permissions through Botgram", () => {
     config.runningEnv = 'development';
     await send(adminId, '/pt');
     const adminCommands = replies.at(-1)!;
-    for (const name of [ 'pt_img_ai', 'report', 'whitelist_add', 'blacklist_all', 'debug' ]) {
+    for (const name of [ 'report', 'whitelist_add', 'blacklist_all', 'debug' ]) {
       assert.match(adminCommands, listed(name));
     }
-    Object.assign(ai, { state: 'disabled' });
-    await send(adminId, '/pt');
-    assert.doesNotMatch(replies.at(-1)!, listed('pt_img_ai'));
+    assert.doesNotMatch(adminCommands, localized);
     await blacklist.add(editorId);
     await send(editorId, '/pt');
     assert.match(replies.at(-1)!, /blacklisted/);
   });
 
-  it('omits channel publishing when unavailable and keeps the menu and walkthrough aliases', async () => {
+  it('keeps thumbnail configuration on buttons', async () => {
+    await whitelist.add(editorId);
+    await send(editorId, '/thumbnail_date');
+    assert.match(replies.at(-1)!, /Comando desconhecido/);
+    await send(editorId, '/pt_img_ai Uma capa');
+    await press(editorId, button('Alterar data'));
+    assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
+    await press(editorId, button('Voltar à revisão'));
+    assert.ok(button('CRIAR IMAGEM'));
+  });
+
+  it('omits unavailable channel publishing and opens the walkthrough through its command and menu button', async () => {
     const withoutChannel = botgram(testEnv.BOT_TOKEN, { autodetect: false });
     withoutChannel.stop();
     withoutChannel.callMethod = bot.callMethod;
     bot = withoutChannel;
     registerBot(null);
-    await send(adminId, '/pt');
-    assert.doesNotMatch(replies.at(-1)!, /\/pt_enviar\b/);
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     assert.ok(button('Pré-visualizar meditação'));
-    for (const command of [ '/info', '/help', '/info_pt' ]) {
+    assert.ok(!keyboard?.flat().some(key => key.text === 'Publicar meditação no canal'));
+    for (const command of [ '/info', '/help', '/info_pt', '/pt_enviar', '/menu', '/video' ]) {
       await send(adminId, command);
-      assert.match(replies.at(-1)!, /Telegram e Signal/);
-      assert.doesNotMatch(replies.at(-1)!, /\/pt_img\b/);
+      assert.match(replies.at(-1)!, /Comando desconhecido/);
     }
+    await send(adminId, '/pt_info');
+    assert.match(replies.at(-1)!, /Telegram e Signal/);
+    assert.match(replies.at(-1)!, /\/pt_video\b/);
+    assert.doesNotMatch(replies.at(-1)!, /\/pt_img\b/);
+    await send(adminId, '/pt_menu');
+    await press(adminId, button('Ajuda'));
+    assert.match(replies.at(-1)!, /Telegram e Signal/);
   });
 
   it('enforces separate daily delivery quotas and retries a saved draft after Lisbon midnight', async () => {
     async function renderVideo() {
-      await send(adminId, '/video');
+      await send(adminId, '/pt_video');
       await send(adminId, audio);
       await send(adminId, photo);
     }
@@ -528,7 +543,7 @@ describe("Telegram permissions through Botgram", () => {
     await eventually(() => quotaRepo.count(editorId, 'image', 'delivered') === 1);
 
     currentTime = new Date('2026-07-14T23:00:00Z');
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await eventually(() => quotaRepo.count(adminId, 'video', 'delivered') === 4);
   });
 
@@ -551,14 +566,14 @@ describe("Telegram permissions through Botgram", () => {
     await eventually(() => quotaRepo.count(adminId, 'image', 'delivered') === 1);
 
     quotaRepo.fail = true;
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await send(adminId, audio);
     await send(adminId, photo);
     assert.match(replies.at(-1)!, /Não consegui verificar o limite diário/);
     assert.deepEqual(await memory.getData(adminId), { video: { audio: 'audio', photo: 'photo' } });
     assert.deepEqual(downloadedFiles, []);
     quotaRepo.fail = false;
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await eventually(() => quotaRepo.count(adminId, 'video', 'delivered') === 1);
     await eventually(videoCleaned);
   });
@@ -573,12 +588,12 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("collects video file IDs in order through the editor menu and delivers a streaming MP4 privately", async () => {
-    await send(visitorId, '/menu');
+    await send(visitorId, '/pt_menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar vídeo'));
-    await send(visitorId, '/video');
+    await send(visitorId, '/pt_video');
     assert.equal(await memory.exists(visitorId), false);
     await whitelist.add(editorId);
-    await send(editorId, '/menu');
+    await send(editorId, '/pt_menu');
     await press(editorId, button('Criar vídeo'));
     await send(editorId, photo);
     assert.match(replies.at(-1)!, /Envia o ficheiro de áudio/);
@@ -618,12 +633,12 @@ describe("Telegram permissions through Botgram", () => {
       return seconds;
     };
     for (const id of [ adminId, editorId ]) {
-      await send(id, '/video');
+      await send(id, '/pt_video');
       await send(id, audio);
       await send(id, photo);
     }
     await eventually(() => !!running);
-    assert.match(replies.at(-1)!, /outro vídeo.*\/video/);
+    assert.match(replies.at(-1)!, /outro vídeo.*\/pt_video/);
     assert.deepEqual(await memory.getData(editorId), { video: { audio: 'audio', photo: 'photo' } });
     assert.equal(quotaRepo.count(adminId, 'video', 'reserved'), 1);
     assert.equal(quotaRepo.count(editorId, 'video'), 0);
@@ -636,7 +651,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.deepEqual(telegramMethods, []);
     assert.equal(await memory.getCommand(adminId), 'pt_testar');
     renderer.createVideo = create;
-    await send(editorId, '/video');
+    await send(editorId, '/pt_video');
     await eventually(() => telegramUploads.length === 1);
     await eventually(videoCleaned);
     assert.equal(telegramUploads[0].get('chat_id'), String(editorId));
@@ -650,7 +665,7 @@ describe("Telegram permissions through Botgram", () => {
       await whitelist.remove(editorId);
       return seconds;
     };
-    await send(editorId, '/video');
+    await send(editorId, '/pt_video');
     await send(editorId, audio);
     await send(editorId, photo);
     await eventually(videoCleaned);
@@ -672,7 +687,7 @@ describe("Telegram permissions through Botgram", () => {
       downloadCount++;
       return new Response(new Uint8Array(limit + 1));
     });
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await send(adminId, audio);
     await send(adminId, photo);
     await eventually(() => replies.at(-1)!.includes('20 MB'));
@@ -686,7 +701,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("checks input sizes, asks for the unreadable file again and keeps the accepted input", async () => {
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await send(adminId, { audio: { ...audio.audio, file_size: 20 * 1024 ** 2 + 1 } });
     assert.match(replies.at(-1)!, /áudio excede 20 MB/);
     await send(adminId, audio);
@@ -720,7 +735,7 @@ describe("Telegram permissions through Botgram", () => {
       await truncate(args[2], 50 * 1024 ** 2 + 1);
       return seconds;
     };
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await send(adminId, audio);
     await send(adminId, photo);
     await eventually(() => replies.at(-1)!.includes('50 MB'));
@@ -738,7 +753,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(quotaRepo.count(adminId, 'video'), 0);
     renderer.createVideo = create;
     failUpload = true;
-    await send(adminId, '/video');
+    await send(adminId, '/pt_video');
     await eventually(() => replies.at(-1)!.includes('tentar novamente'));
     assert.ok(await videoCleaned());
     assert.deepEqual(telegramMethods, [ 'sendVideo' ]);
@@ -927,7 +942,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("delivers a preview in the chat after receiving audio and text", async () => {
-    await send(editorId, "/menu");
+    await send(editorId, "/pt_menu");
     await press(editorId, button("Pré-visualizar meditação"));
     await send(editorId, audio);
     assert.match(replies.at(-1)!, /envia o texto/);
@@ -944,13 +959,13 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('requires editor access for the AI menu, slash command and confirmation', async () => {
-    await send(visitorId, '/menu');
+    await send(visitorId, '/pt_menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar capa com IA'));
     await send(visitorId, '/pt_img_ai Um título');
     assert.match(replies.at(-1)!, /approved editors/);
 
     await whitelist.add(editorId);
-    await send(editorId, '/menu');
+    await send(editorId, '/pt_menu');
     const aiMenu = button('Criar capa com IA');
     await whitelist.remove(editorId);
     await press(editorId, aiMenu);
@@ -988,7 +1003,7 @@ describe("Telegram permissions through Botgram", () => {
 
   it('reviews all AI menu edits before sending the confirmed inputs to the renderer', async () => {
     legacyBackgrounds.set(adminId, 'gallery');
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     await press(adminId, button('Criar capa com IA'));
     const promptId = button('Cancelar tarefa').messageId;
     assert.match(replies.at(-1)!, /Envia o título/);
@@ -1104,7 +1119,7 @@ describe("Telegram permissions through Botgram", () => {
 
   it('reports a bad AI configuration and hides the cover action', async () => {
     Object.assign(ai, { state: 'misconfigured' });
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     assert.ok(keyboard?.flat().every(key => key.text !== 'Criar capa com IA'));
     await send(adminId, '/pt_img_ai');
     assert.match(replies.at(-1)!, /erro de configuração/);
@@ -1268,7 +1283,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("allows cancellation only from the latest workflow prompt", async () => {
-    await send(visitorId, "/menu");
+    await send(visitorId, "/pt_menu");
     const preview = button("Pré-visualizar meditação");
     await press(visitorId, preview);
     const oldCancel = button("Cancelar tarefa");
@@ -1285,9 +1300,9 @@ describe("Telegram permissions through Botgram", () => {
 
   it('only accepts one tap from the latest menu even when Telegram cannot remove old buttons', async () => {
     rejectKeyboardEdits = true;
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     const previousCover = button('Criar capa com IA');
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     const cover = button('Criar capa com IA');
     const preview = button('Pré-visualizar meditação');
     assert.deepEqual(keyboardEdits[0], {
@@ -1306,7 +1321,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('keeps the chat idle when sending the first workflow prompt fails', async () => {
-    await send(adminId, '/menu');
+    await send(adminId, '/pt_menu');
     rejectNextPrompt = true;
     await press(adminId, button('Criar capa com IA'));
     assert.equal(await memory.exists(adminId), false);
@@ -1319,7 +1334,7 @@ describe("Telegram permissions through Botgram", () => {
     await whitelist.add(editorId);
     const editorActions = [ 'Publicar meditação no canal', 'Criar vídeo', 'Criar capa com IA' ];
     for (const label of editorActions) {
-      await send(editorId, '/menu');
+      await send(editorId, '/pt_menu');
       const editorButton = button(label);
       await whitelist.remove(editorId);
       await press(editorId, editorButton);
@@ -1329,25 +1344,25 @@ describe("Telegram permissions through Botgram", () => {
     }
 
     await whitelist.remove(editorId);
-    await send(editorId, '/menu');
+    await send(editorId, '/pt_menu');
     assert.ok(keyboard?.flat().every(key => !editorActions.includes(key.text)));
     assert.deepEqual(telegramMethods, []);
   });
 
   it("acknowledges invalid and inaccessible buttons and applies chat admission to valid buttons", async () => {
-    await send(visitorId, "/menu");
+    await send(visitorId, "/pt_menu");
     const preview = button("Pré-visualizar meditação");
     await press(visitorId, preview, { chatId: editorId });
     await press(visitorId, preview, { chatId: -42, type: "group" });
     await press(visitorId, preview, { inaccessible: true });
     await press(visitorId, { ...preview, data: "menu:unknown" });
     assert.equal(callbackAnswers.length, 4);
-    assert.ok(callbackAnswers.every(answer => answer.show_alert && answer.text?.includes("/menu")));
+    assert.ok(callbackAnswers.every(answer => answer.show_alert && answer.text?.includes("/pt_menu")));
     await blacklist.add(visitorId);
     await press(visitorId, preview);
     assert.match(replies.at(-1)!, /blacklisted/);
     await blacklist.remove(visitorId);
-    await send(visitorId, "/menu");
+    await send(visitorId, "/pt_menu");
     config.runningEnv = "development";
     await press(visitorId, button("Pré-visualizar meditação"));
     assert.match(replies.at(-1)!, /developing/);
@@ -1375,11 +1390,11 @@ describe("Telegram permissions through Botgram", () => {
         assert.match(replies.at(-1)!, /Comando desconhecido/);
       }
       assert.equal(await memory.exists(user), false);
-      await send(user, '/menu');
+      await send(user, '/pt_menu');
       const labels = keyboard?.flat().map(key => key.text);
       assert.ok(labels && !labels.includes('Imagens') && !labels.includes('Adicionar imagem à galeria'));
       assert.equal(labels.includes('Criar capa com IA'), user === adminId);
-      await send(user, '/info');
+      await send(user, '/pt_info');
       assert.doesNotMatch(replies.at(-1)!, /\/(?:images|img_add|img_choose|chosen_img)\b/);
     }
     await send(visitorId, '/pt_enviar');

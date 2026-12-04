@@ -5,8 +5,8 @@ It prepares captioned audio for Telegram, formats text for Signal, and creates c
 
 ## Using the Telegram bot
 
-Use `/pt` to see the commands available to you, `/menu` to open the interactive menu,
-and `/info` or `/help` for the walkthrough.
+Use `/pt` to see the general commands available to you, `/pt_menu` to open the Portuguese interactive menu,
+and `/pt_info` for the walkthrough.
 
 ### Preview a meditation
 
@@ -40,9 +40,9 @@ successfully delivered cover, a previously saved gallery choice if available, or
 ### Create a meditation video
 
 In a private chat, the admin and approved editors can choose **Criar vídeo** from the main menu
-or use `/video`. Send the meditation as a Telegram audio file, then send a photo. The bot returns
+or use `/pt_video`. Send the meditation as a Telegram audio file, then send a photo. The bot returns
 a playable MP4 in the same chat. Use audio longer than the 10.53-second intro. Each input can be up
-to 20 MB, and the finished video can be up to 50 MB. If another video is rendering, use `/video`
+to 20 MB, and the finished video can be up to 50 MB. If another video is rendering, use `/pt_video`
 to retry with the saved inputs. Use `/cancel` to stop before upload begins.
 
 ### Daily generation limits

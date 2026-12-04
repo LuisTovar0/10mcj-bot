@@ -11,17 +11,17 @@ type CommandMetadata = {
 };
 
 export const botCommands = {
-  pt: { description: 'Mostra os comandos disponíveis para ti.' },
-  menu: { description: 'Abre o menu interativo.' },
+  pt: { description: 'Mostra os comandos gerais disponíveis para ti.' },
+  pt_menu: { description: 'Abre o menu interativo.' },
   start: { description: 'Mostra as boas-vindas e abre o menu.' },
-  info: { description: 'Abre o guia do bot.', aliases: [ 'help', 'info_pt' ] },
+  pt_info: { description: 'Abre o guia do bot.' },
   cancel: { description: 'Cancela a tarefa em curso.' },
   pt_testar: { description: 'Pré-visualiza uma meditação.' },
   pt_enviar: { description: 'Publica uma meditação no canal.', role: 'editor' },
   pt_img_ai: {
     description: 'Cria uma capa para YouTube com IA.', args: '[título]', role: 'editor', requires: 'aiEnabled',
   },
-  video: { description: 'Cria um vídeo a partir de um áudio e uma foto.', role: 'editor' },
+  pt_video: { description: 'Cria um vídeo a partir de um áudio e uma foto.', role: 'editor' },
   mystatus: { description: 'Mostra o estado da tarefa em curso.' },
   en: { description: 'Seleção de idioma ainda por implementar.', aliases: [ 'fr', 'es', 'de' ] },
   debug: { description: 'Executa o comando de diagnóstico.', requires: 'nonProduction' },
@@ -33,6 +33,8 @@ export const botCommands = {
   blacklist_rm: { description: 'Desbloqueia um utilizador.', args: '<ID do Telegram>', role: 'admin' },
   blacklist_all: { description: 'Mostra os IDs bloqueados.', role: 'admin' },
 } as const satisfies Record<string, CommandMetadata>;
+
+const languagePrefixes = [ 'pt', 'en', ...botCommands.en.aliases ].map(language => `${ language }_`);
 
 export type CommandName = keyof typeof botCommands;
 export type RegisterCommand = (name: CommandName, handler: Handler<messageCommand>) => void;
@@ -49,8 +51,11 @@ export function commandList(registered: ReadonlySet<CommandName>, role: Role,
     const { description, role: requiredRole, args, aliases, requires } = metadata;
     if (requiredRole && role !== requiredRole && role !== 'admin') continue;
     if (requires && !features[requires]) continue;
-    const names = [ name, ...(aliases ?? []) ].map(command => `/${ command }`).join(', ');
-    lines.push(`${ names }${ args ? ` ${ args }` : '' } — ${ description }`);
+    const names = [ name, ...(aliases ?? []) ]
+        .filter(command => !languagePrefixes.some(prefix => command.startsWith(prefix)))
+        .map(command => `/${ command }`);
+    if (!names.length) continue;
+    lines.push(`${ names.join(', ') }${ args ? ` ${ args }` : '' } — ${ description }`);
   }
   return lines.join('\n');
 }
