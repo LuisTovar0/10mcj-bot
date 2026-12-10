@@ -30,6 +30,18 @@ the restart policy keeps the worker running after an exit.
 The bot still contains legacy image-gallery links to the previous host and localhost.
 The gallery is publicly accessible at `https://10mcj-bot.fly.dev/images`.
 
+## Telegram Mini App
+
+The worker serves the Mini App at `https://10mcj-bot.fly.dev/mini-app`. On startup it
+uses the `MINI_APP_URL` in `fly.toml` to register **Abrir** as the default private-chat
+menu button. To try it with a development bot, set that bot’s `MINI_APP_URL` to the
+public HTTPS URL of its own server, including `/mini-app`, and restart it.
+
+To also show **Launch app** on the bot’s profile, open **/mybots → select the bot →
+Bot Settings → Configure Mini App → Enable Mini App** in BotFather. Use the same HTTPS
+URL. You can then open the popup from the profile or the private chat.
+[Telegram Mini App launch options](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)
+
 ## Configuration and secrets
 
 `fly.toml` sets `NODE_ENV=production`, `RUNNING_ENV=production`, `DB_TYPE=mongodb`, and
