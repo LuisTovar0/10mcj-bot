@@ -17,6 +17,8 @@ export default interface ISimpleUserRepo {
 
   updateUser(dataModel: SimpleUserDataModel): Promise<void>;
 
-  saveThumbnailPreferences(id: number, background: ThumbnailBackground, style?: ThumbnailStyle): Promise<void>;
+  saveThumbnailPreferences(id: number, background: ThumbnailBackground, style?: ThumbnailStyle, uploaded?: Buffer): Promise<void>;
+
+  uploadedBackground(id: number, hash: string): Promise<Buffer | undefined>;
 
 }

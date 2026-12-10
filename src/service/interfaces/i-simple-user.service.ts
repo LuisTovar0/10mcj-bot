@@ -11,6 +11,8 @@ export default interface ISimpleUserService {
 
   getByUsername(username: string): Promise<SimpleUser>;
 
-  saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style?: ThumbnailStyle): Promise<void>;
+  saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style?: ThumbnailStyle, uploaded?: Buffer): Promise<void>;
+
+  uploadedBackground(id: number, hash: string): Promise<Buffer | undefined>;
 
 }

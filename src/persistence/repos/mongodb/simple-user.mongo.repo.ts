@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { model, Schema } from 'mongoose';
 import { Service } from "typedi";
 
@@ -35,13 +36,22 @@ export default class SimpleUserMongoDb extends MongoRepo<SimpleUserDataModel> im
     await this.schema.updateOne({ domainId }, { $set: { id, username, chosenPhotoId } });
   }
 
-  async saveThumbnailPreferences(id: number, background: ThumbnailBackground, style?: ThumbnailStyle): Promise<void> {
+  async saveThumbnailPreferences(id: number, background: ThumbnailBackground, style?: ThumbnailStyle, uploaded?: Buffer): Promise<void> {
     await this.schema.updateOne({ id }, {
       $set: {
         lastThumbnailBackground: background,
+        ...(uploaded && { uploadedBackground: uploaded }),
         ...(style && { lastAiThumbnailStyle: style }),
       },
-    });
+      $setOnInsert: { domainId: randomUUID() },
+      ...(background.kind !== 'uploaded' && { $unset: { uploadedBackground: '' } }),
+    }, { upsert: true });
+  }
+
+  async uploadedBackground(id: number, hash: string): Promise<Buffer | undefined> {
+    const user = await this.schema.findOne({ id, 'lastThumbnailBackground.kind': 'uploaded', 'lastThumbnailBackground.id': hash })
+        .select('+uploadedBackground');
+    return user?.uploadedBackground;
   }
 
 }
@@ -59,8 +69,9 @@ const schema = model<SimpleUserDataModel>(`Simple User`, new Schema({
   },
   username: String,
   chosenPhotoId: String,
+  uploadedBackground: { type: Buffer, select: false },
   lastThumbnailBackground: new Schema({
-    kind: { type: String, enum: [ 'built-in', 'gallery', 'telegram' ], required: true },
+    kind: { type: String, enum: [ 'built-in', 'gallery', 'telegram', 'uploaded' ], required: true },
     id: String,
   }, { _id: false }),
   lastAiThumbnailStyle: new Schema({

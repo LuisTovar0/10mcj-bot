@@ -1,16 +1,12 @@
 import moment from "moment";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { Inject, Service } from "typedi";
 import config from "../../../../config";
-import { filesFolder } from "../../../../config/constants";
-import type { default as SimpleUser, ThumbnailBackground } from "../../../../domain/simple-user";
+import { CoverPreferences, backgroundHash, coverDateLabel, coverDate } from "../../../thumbnail/cover-preferences";
+import type { ThumbnailBackground } from "../../../../domain/simple-user";
 import {
   defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
 } from "../../../../domain/thumbnail-style";
-import type IImageService from "../../../../legacy/gallery/i-image.service";
 import type { MediaReservation } from "../../../../persistence/repos/interfaces/i-media-quota.repo";
-import type ISimpleUserService from "../../../interfaces/i-simple-user.service";
 import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
 import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
 import type { RegisterCommand } from "../../bot-commands";
@@ -21,7 +17,6 @@ import type { default as IConvoMemoryService, Convo, ThumbnailDraft } from "../.
 import type IListsService from "../../interfaces/i-lists.service";
 import type MediaQuota from "../../media-quota";
 import { type PrivateChatUpdate, privateSender } from "../../telegram-user-id";
-import * as textFormatting from "../../text-formatting.service";
 import type { Bot } from "../../types/botgram";
 import { thumbnailReview } from "./thumbnail-review";
 
@@ -31,7 +26,6 @@ type ThumbnailWorkflow = Convo & { command: ThumbnailCommand; data: { thumbnail:
 
 const draftDateFormat = 'YYYY-MM-DD';
 const inputDateFormat = 'DD/MM/YYYY';
-const bundledBackground: ThumbnailBackground = { kind: 'built-in' };
 const draftPrompts = {
   title: 'Envia o título que queres pôr na capa do vídeo.',
   date: 'Envia a nova data no formato DD/MM/AAAA.',
@@ -46,24 +40,14 @@ function isThumbnailWorkflow(convo: Convo | null): convo is ThumbnailWorkflow {
   return convo?.command === thumbnailCommand && 'thumbnail' in convo.data;
 }
 
-function photoHash(photo: Buffer): string {
-  return createHash('sha256').update(photo).digest('hex');
-}
-
-function displayDate(date: string): string {
-  return moment.utc(date, draftDateFormat, true).locale('pt-pt').format('DD MMMM YYYY');
-}
-
 @Service()
 export default class ThumbnailCommands {
-  private readonly preferenceWrites = new Map<number, Promise<void>>();
 
   constructor(
       @Inject(config.deps.service.lists.name) private readonly listsService: IListsService,
       @Inject(config.deps.service.convoMemory.name) private readonly convoService: IConvoMemoryService,
-      @Inject(config.deps.service.image.name) private readonly imageService: Pick<IImageService, 'getById'>,
+      @Inject(() => CoverPreferences) private readonly preferences: CoverPreferences,
       @Inject(config.deps.service.botUtils.name) private readonly botUtils: IBotUtilsService,
-      @Inject(config.deps.service.simpleUser.name) private readonly simpleUserService: ISimpleUserService,
       @Inject(config.deps.service.aiThumbnails.name) private readonly aiThumbnails: Pick<AiThumbnailService, 'state' | 'start'>,
       @Inject(config.deps.service.mediaQuota.name) private readonly quota: MediaQuota,
   ) {}
@@ -191,8 +175,7 @@ export default class ThumbnailCommands {
       return;
     }
 
-    const { day, month, year } = textFormatting.theDate();
-    const date = moment.utc([ year, month - 1, day ]).format(draftDateFormat);
+    const date = coverDate();
     const workflow: ThumbnailWorkflow = {
       command: thumbnailCommand,
       data: {
@@ -231,32 +214,7 @@ export default class ThumbnailCommands {
     const back = field === 'date' || field === 'color' || field === 'tag' ? [ menuButton(backLabel, `thumbnail_${ field }_back`) ] : [];
     rows.push([ ...back, menuButton('Cancelar tarefa', 'cancel') ]);
     await menu.updateThumbnailMenu(chatId, workflow, text, rows,
-        photo && { bytes: photo, hash: photoHash(photo) });
-  }
-
-  private async loadBackground(bot: Bot, background: ThumbnailBackground): Promise<Buffer | undefined> {
-    switch (background.kind) {
-      case 'built-in':
-        return readFile(`${ filesFolder }/rapaz.jpg`).catch(() => undefined);
-      case 'gallery':
-        return background.id ? (await this.imageService.getById(background.id))?.file.file : undefined;
-      case 'telegram':
-        return background.id ? this.botUtils.loadFile(bot, background.id).catch(() => undefined) : undefined;
-    }
-  }
-
-  private async thumbnailUser(chatId: number) {
-    await this.preferenceWrites.get(chatId);
-    return this.simpleUserService.getUserById(chatId);
-  }
-
-  private async defaultBackground(bot: Bot, { lastThumbnailBackground, chosenPhotoId }: SimpleUser) {
-    const legacy: ThumbnailBackground | undefined = chosenPhotoId ? { kind: 'gallery', id: chosenPhotoId } : undefined;
-    for (const source of [ lastThumbnailBackground, legacy, bundledBackground ]) {
-      if (!source) continue;
-      const photo = await this.loadBackground(bot, source);
-      if (photo?.length) return { source, photo };
-    }
+        photo && { bytes: photo, hash: backgroundHash(photo) });
   }
 
   private async showReview(bot: Bot, menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
@@ -268,15 +226,15 @@ export default class ThumbnailCommands {
     }
 
     if (!draft.background || !draft.style) {
-      const user = await this.thumbnailUser(chatId);
-      draft.style ??= { ...(user.lastAiThumbnailStyle ?? defaultThumbnailStyle) };
+      const defaults = await this.preferences.defaults(chatId, id => this.botUtils.loadFile(bot, id));
+      draft.style ??= defaults.style;
       if (!draft.background) {
-        const resolved = await this.defaultBackground(bot, user);
+        const resolved = defaults.background;
         draft.background = resolved?.source;
         photo = resolved?.photo;
       }
     }
-    if (draft.background) photo ??= await this.loadBackground(bot, draft.background);
+    if (draft.background) photo ??= await this.preferences.load(chatId, draft.background, id => this.botUtils.loadFile(bot, id));
     if (!photo?.length || !draft.background) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
@@ -289,13 +247,13 @@ export default class ThumbnailCommands {
 
     const review = thumbnailReview({
       title: draft.title,
-      date: displayDate(draft.date),
+      date: coverDateLabel(draft.date),
       background: draft.background,
       style: style ?? defaultThumbnailStyle,
       specialTag: draft.specialTag,
       notice,
     }, page);
-    const hash = photoHash(photo);
+    const hash = backgroundHash(photo);
     await menu.updateThumbnailMenu(chatId, workflow, review.caption, review.rows, { bytes: photo, hash });
     draft.reviewPage = review.page;
     draft.reviewedPhotoHash = hash;
@@ -304,7 +262,7 @@ export default class ThumbnailCommands {
 
   private async changeBackground(bot: Bot, menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
                                  source: ThumbnailBackground): Promise<void> {
-    const photo = await this.loadBackground(bot, source);
+    const photo = await this.preferences.load(chatId, source, id => this.botUtils.loadFile(bot, id));
     if (!photo?.length) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
@@ -322,18 +280,18 @@ export default class ThumbnailCommands {
     const { step, title, background, reviewedPhotoHash, style, specialTag } = workflow.data.thumbnail;
     if (step !== 'review' || !title || !background) return;
 
-    const photo = await this.loadBackground(bot, background);
+    const photo = await this.preferences.load(chatId, background, id => this.botUtils.loadFile(bot, id));
     await this.listsService.ensureEditor(msg, true);
     if (!photo?.length) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
     }
-    if (photoHash(photo) !== reviewedPhotoHash) {
+    if (backgroundHash(photo) !== reviewedPhotoHash) {
       await this.showReview(bot, menu, chatId, workflow, photo, 'A imagem de fundo mudou. Revê a nova imagem.');
       return;
     }
 
-    const date = displayDate(workflow.data.thumbnail.date);
+    const date = coverDateLabel(workflow.data.thumbnail.date);
     const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
     if (unavailable) {
       await this.showReview(bot, menu, chatId, workflow, photo, unavailable);
@@ -383,8 +341,11 @@ export default class ThumbnailCommands {
       if (result.status === 'failed') {
         await this.quota.release(reservation);
         await this.botUtils.sendMessage(chatId, aiRetry);
+      } else if (!await this.listsService.canEdit(msg)) {
+        await this.quota.release(reservation);
+        await this.botUtils.sendMessage(chatId, 'Já não tens permissão para criar capas.');
       } else {
-        await this.deliverThumbnail(reservation, chatId, result.png, background, confirmedStyle,
+        await this.deliverThumbnail(reservation, chatId, result.png, background, confirmedStyle, photo,
             result.quality === 'below-target' ? 'A melhor capa gerada ficou abaixo do objetivo de qualidade.' : undefined);
       }
     }).catch(async () => {
@@ -396,7 +357,7 @@ export default class ThumbnailCommands {
   }
 
   private async deliverThumbnail(reservation: MediaReservation, chatId: number, thumbnail: Buffer,
-                                 background: ThumbnailBackground, style: ThumbnailStyle, caption?: string): Promise<void> {
+                                 background: ThumbnailBackground, style: ThumbnailStyle, photo: Buffer, caption?: string): Promise<void> {
     const form = new FormData();
     form.set('photo', new Blob([ new Uint8Array(thumbnail) ], { type: 'image/png' }), 'capa.png');
     form.set('chat_id', String(chatId));
@@ -404,22 +365,9 @@ export default class ThumbnailCommands {
     let preferenceWrite: Promise<void> | undefined;
     await this.quota.deliver(reservation, async () => {
       await this.botUtils.apiMethod('sendPhoto', form);
-      preferenceWrite = this.saveThumbnailPreferences(chatId, background, style);
+      preferenceWrite = this.preferences.save(chatId, background, style, background.kind === 'uploaded' ? photo : undefined);
     });
     await preferenceWrite;
-  }
-
-  private async saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style: ThumbnailStyle): Promise<void> {
-    // Queue writes after Telegram accepts each photo so a slow write cannot overwrite a newer delivery.
-    const pending = (this.preferenceWrites.get(chatId) ?? Promise.resolve())
-        .then(() => this.simpleUserService.saveThumbnailPreferences(chatId, background, style))
-        .catch(() => { console.warn('[thumbnail] failure=save-preferences'); });
-    this.preferenceWrites.set(chatId, pending);
-    try {
-      await pending;
-    } finally {
-      if (this.preferenceWrites.get(chatId) === pending) this.preferenceWrites.delete(chatId);
-    }
   }
 
   private aiUnavailableMessage(state: ThumbnailState): string | undefined {

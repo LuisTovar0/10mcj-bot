@@ -105,6 +105,20 @@ describe('[Unit] SimpleUserMongoRepo class + DB server', () => {
     assert.equal(standard.lastThumbnailBackground?.kind, 'gallery');
   });
 
+  it('keeps an uploaded cover background private to its owner and current selection', async () => {
+    const id = Math.floor(Math.random() * 10000000000);
+    const bytes = Buffer.from('private background');
+    await repo.saveThumbnailPreferences(id, { kind: 'uploaded', id: 'selection' }, undefined, bytes);
+    const user = await repo.getById(id);
+    assert.ok(user?.domainId);
+    assert.equal(user.uploadedBackground, undefined);
+    assert.equal((await repo.uploadedBackground(id, 'selection'))?.toString(), bytes.toString());
+    assert.equal(await repo.uploadedBackground(id, 'stale'), undefined);
+    assert.equal(await repo.uploadedBackground(id + 1, 'selection'), undefined);
+    await repo.saveThumbnailPreferences(id, { kind: 'built-in' });
+    assert.equal(await repo.uploadedBackground(id, 'selection'), undefined);
+  });
+
   it('Get user by ID not found', async () => {
     const res = await repo.getById(Math.floor(Math.random() * 10000000000));
     assert.equal(res, undefined);

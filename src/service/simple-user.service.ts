@@ -7,6 +7,8 @@ import * as mapper from '../mappers/simple-user.mapper';
 import ISimpleUserRepo from "../persistence/repos/interfaces/i-simple-user.repo";
 import ISimpleUserService from "./interfaces/i-simple-user.service";
 
+export class SimpleUserNotFoundError extends Error {}
+
 @Service()
 export default class SimpleUserService implements ISimpleUserService {
 
@@ -40,7 +42,7 @@ export default class SimpleUserService implements ISimpleUserService {
   async getUserById(id: number): Promise<SimpleUser> {
     const dataModel = await this.repo.getById(id);
     if (!dataModel)
-      throw new Error(`User with ID ${ id } doesn't exist.`);
+      throw new SimpleUserNotFoundError(`User with ID ${ id } doesn't exist.`);
     else
       return mapper.dataModelToDomain(dataModel);
   }
@@ -53,8 +55,12 @@ export default class SimpleUserService implements ISimpleUserService {
       return mapper.dataModelToDomain(dataModel);
   }
 
-  async saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style?: ThumbnailStyle): Promise<void> {
-    await this.repo.saveThumbnailPreferences(chatId, background, style);
+  async saveThumbnailPreferences(chatId: number, background: ThumbnailBackground, style?: ThumbnailStyle, uploaded?: Buffer): Promise<void> {
+    await this.repo.saveThumbnailPreferences(chatId, background, style, uploaded);
+  }
+
+  uploadedBackground(id: number, hash: string): Promise<Buffer | undefined> {
+    return this.repo.uploadedBackground(id, hash);
   }
 
 }

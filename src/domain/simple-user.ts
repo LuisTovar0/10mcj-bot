@@ -5,7 +5,8 @@ import type { ThumbnailStyle } from "./thumbnail-style";
 export type ThumbnailBackground =
     | { kind: 'built-in' }
     | { kind: 'gallery'; id: string }
-    | { kind: 'telegram'; id: string };
+    | { kind: 'telegram'; id: string }
+    | { kind: 'uploaded'; id: string };
 
 export interface SimpleUserProps {
   id: number;

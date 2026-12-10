@@ -1,3 +1,4 @@
+import { backgroundLabel } from "../../../thumbnail/cover-preferences";
 import type { ThumbnailBackground } from "../../../../domain/simple-user";
 import { separatorColors, type ThumbnailStyle } from "../../../../domain/thumbnail-style";
 import { menuButton } from "../../bot-menu";
@@ -12,17 +13,6 @@ interface ThumbnailReviewDetails {
 }
 
 const emptyTag = '(vazia)';
-
-function backgroundLabel(source: ThumbnailBackground): string {
-  switch (source.kind) {
-    case 'built-in':
-      return 'Imagem incluída (rapaz.jpg)';
-    case 'gallery':
-      return `Galeria (${ source.id })`;
-    case 'telegram':
-      return 'Foto enviada no Telegram';
-  }
-}
 
 export function thumbnailReview(details: ThumbnailReviewDetails, requestedPage: number) {
   const { title, date, background, style, specialTag, notice } = details;
