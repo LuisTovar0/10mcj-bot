@@ -189,7 +189,7 @@ export default class BotService implements IBotService {
 \u{1F1EB}\u{1F1F7} Bienvenue, ami administrateur de @dixminutesavecjesus!
 \u{1F1E9}\u{1F1EA} Willkommen, kollege des @zehnmmj!
 
-Escolhe uma opção abaixo ou usa /pt_menu. Usa /pt para veres os comandos gerais e /cancel para cancelares uma tarefa.
+Escolhe uma opção abaixo ou usa /pt_menu. Usa /pt para veres os comandos disponíveis e /cancel para cancelares uma tarefa.
 Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg));
     });
 
@@ -204,7 +204,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
           'Para mudar a data, toca em Alterar data e envia a nova data no formato DD/MM/AAAA.\n\n' +
           'Para mudar o fundo, toca em Alterar imagem e envia uma foto. O bot volta a sugerir o fundo da última capa que recebeste.\n\n' +
           'Para criar um vídeo, escolhe Criar vídeo ou usa /pt_video. Envia primeiro o áudio da meditação e depois a foto.\n\n' +
-          'Usa /pt para veres os comandos gerais, /pt_menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
+          'Usa /pt para veres os comandos disponíveis, /pt_menu para abrires o menu e /cancel para cancelares uma tarefa.\n\n' +
           'O bot regista a tua atividade para contar as interações. Para ajuda, fala com @tovawr.',
           [ [ menuButton('Voltar ao menu', 'pt_menu') ] ],
       );

@@ -510,18 +510,23 @@ describe("Telegram permissions through Botgram", () => {
     }
   });
 
-  it('lists general commands by permission and preserves the AI draft buttons', async () => {
+  it('lists general and meditation commands by permission and preserves the AI draft buttons', async () => {
     const listed = (name: string) => new RegExp(`(?:^|[ ,])/${ name }(?: |,|$)`, 'm');
-    const localized = /(?:^|[ ,])\/(?:pt|en|fr|es|de)_/m;
+    const localized = (reply: string) => reply.match(/\/(?:pt|en|fr|es|de)_\w+/g) ?? [];
+    const editorLocalizedCommands = [
+      '/pt_menu',
+      '/pt_testar', '/pt_enviar', '/pt_meditacoes', '/pt_med_list', '/pt_med_get', '/pt_med_suggest',
+      '/pt_med_image', '/pt_med_publish', '/pt_med_tomorrow', '/pt_med_previous', '/pt_med_next', '/pt_med_confirm',
+    ];
     await send(visitorId, '/pt');
     const visitorCommands = replies.at(-1)!;
-    for (const name of [ 'pt', 'start', 'cancel', 'mystatus', 'en', 'fr', 'es', 'de' ]) {
+    for (const name of [ 'pt', 'pt_menu', 'start', 'cancel', 'mystatus', 'en', 'fr', 'es', 'de' ]) {
       assert.match(visitorCommands, listed(name));
     }
     for (const name of [ 'info', 'help', 'info_pt', 'menu', 'video', 'report', 'blacklist_all', 'debug', ...retiredGalleryCommands ]) {
       assert.doesNotMatch(visitorCommands, listed(name));
     }
-    assert.doesNotMatch(visitorCommands, localized);
+    assert.deepEqual(localized(visitorCommands), [ '/pt_menu', '/pt_testar' ]);
     assert.match(visitorCommands, /ainda por implementar/);
 
     await whitelist.add(editorId);
@@ -531,7 +536,7 @@ describe("Telegram permissions through Botgram", () => {
     await send(editorId, '/pt');
     const editorCommands = replies.at(-1)!;
     assert.match(editorCommands, listed('cancel'));
-    assert.doesNotMatch(editorCommands, localized);
+    assert.deepEqual(localized(editorCommands), editorLocalizedCommands);
     assert.doesNotMatch(editorCommands, listed('report'));
     for (const name of retiredGalleryCommands) assert.doesNotMatch(editorCommands, listed(name));
     assert.equal(await memory.wholeConvo(editorId), draft);
@@ -545,7 +550,7 @@ describe("Telegram permissions through Botgram", () => {
     for (const name of [ 'report', 'whitelist_add', 'blacklist_all', 'debug' ]) {
       assert.match(adminCommands, listed(name));
     }
-    assert.doesNotMatch(adminCommands, localized);
+    assert.deepEqual(localized(adminCommands), editorLocalizedCommands);
     await blacklist.add(editorId);
     await send(editorId, '/pt');
     assert.match(replies.at(-1)!, /blacklisted/);
@@ -648,6 +653,9 @@ describe("Telegram permissions through Botgram", () => {
     withoutChannel.callMethod = bot.callMethod;
     bot = withoutChannel;
     registerBot(null);
+    await send(adminId, '/pt');
+    assert.match(replies.at(-1)!, /\/pt_meditacoes\b/);
+    assert.doesNotMatch(replies.at(-1)!, /\/pt_enviar\b/);
     await send(adminId, '/pt_menu');
     assert.ok(button('Pré-visualizar meditação'));
     assert.ok(!keyboard?.flat().some(key => key.text === 'Publicar meditação no canal'));

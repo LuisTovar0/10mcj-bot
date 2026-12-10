@@ -10,17 +10,9 @@ type CommandMetadata = {
   requires?: 'aiEnabled' | 'nonProduction';
 };
 
-export const botCommands = {
-  pt: { description: 'Mostra os comandos gerais disponíveis para ti.' },
-  pt_menu: { description: 'Abre o menu interativo.' },
-  start: { description: 'Mostra as boas-vindas e abre o menu.' },
-  pt_info: { description: 'Abre o guia do bot.' },
-  cancel: { description: 'Cancela a tarefa em curso.' },
+const meditationCommands = {
   pt_testar: { description: 'Pré-visualiza uma meditação.' },
   pt_enviar: { description: 'Publica uma meditação no canal.', role: 'editor' },
-  pt_img_ai: {
-    description: 'Cria uma capa para YouTube com IA.', args: '[título]', role: 'editor', requires: 'aiEnabled',
-  },
   pt_meditacoes: { description: 'Gere as meditações do site.', role: 'editor' },
   pt_med_list: { description: 'Lista as meditações por publicar.', role: 'editor' },
   pt_med_get: { description: 'Obtém uma meditação por data.', role: 'editor' },
@@ -31,6 +23,18 @@ export const botCommands = {
   pt_med_previous: { description: 'Mostra a página anterior das meditações.', role: 'editor' },
   pt_med_next: { description: 'Mostra a página seguinte das meditações.', role: 'editor' },
   pt_med_confirm: { description: 'Confirma a alteração ou publicação revista.', role: 'editor' },
+} as const satisfies Record<string, CommandMetadata>;
+
+export const botCommands = {
+  pt: { description: 'Mostra os comandos disponíveis para ti.' },
+  pt_menu: { description: 'Abre o menu interativo.' },
+  start: { description: 'Mostra as boas-vindas e abre o menu.' },
+  pt_info: { description: 'Abre o guia do bot.' },
+  cancel: { description: 'Cancela a tarefa em curso.' },
+  ...meditationCommands,
+  pt_img_ai: {
+    description: 'Cria uma capa para YouTube com IA.', args: '[título]', role: 'editor', requires: 'aiEnabled',
+  },
   pt_video: { description: 'Cria um vídeo a partir de um áudio e uma foto.', role: 'editor' },
   mystatus: { description: 'Mostra o estado da tarefa em curso.' },
   en: { description: 'Seleção de idioma ainda por implementar.', aliases: [ 'fr', 'es', 'de' ] },
@@ -62,7 +66,8 @@ export function commandList(registered: ReadonlySet<CommandName>, role: Role,
     if (requiredRole && role !== requiredRole && role !== 'admin') continue;
     if (requires && !features[requires]) continue;
     const names = [ name, ...(aliases ?? []) ]
-        .filter(command => !languagePrefixes.some(prefix => command.startsWith(prefix)))
+        .filter(command => command === 'pt_menu' || Object.hasOwn(meditationCommands, command)
+            || !languagePrefixes.some(prefix => command.startsWith(prefix)))
         .map(command => `/${ command }`);
     if (!names.length) continue;
     lines.push(`${ names.join(', ') }${ args ? ` ${ args }` : '' } — ${ description }`);
