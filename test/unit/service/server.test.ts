@@ -2,8 +2,12 @@ import type { Server } from "bun";
 import { after, before, describe, it } from "mocha";
 import mongoose from "mongoose";
 import * as assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { chromium } from "playwright";
 import { Container } from "typedi";
 import type ImageDto from "../../../src/dto/image.dto";
+import { miniAppFixture } from "../../support/mini-app";
 
 describe("[Unit] HTTP server", () => {
   const environmentKeys = [ "RUNNING_ENV", "DB_TYPE", "PORT" ];
@@ -13,12 +17,16 @@ describe("[Unit] HTTP server", () => {
   let connectionState = 0;
   let httpServer: Server<undefined> | undefined;
   let baseUrl: string;
+  const botToken = "test-bot-token";
+  const telegramUser = { id: 7000000001, username: "editor" };
+  let fixture: ReturnType<typeof miniAppFixture>;
+  let jobRoot: string;
   const images: ImageDto[] = [ "cover one", "cover one.png" ].map(id => ({
     domainId: id,
     file: { domainId: id, id, file: Buffer.from(id) },
   }));
 
-  before(() => {
+  before(async () => {
     process.env.RUNNING_ENV = "test";
     process.env.DB_TYPE = "mongodb";
     process.env.PORT = "0";
@@ -33,15 +41,20 @@ describe("[Unit] HTTP server", () => {
       getAll: async () => images,
     });
     Container.set(config.deps.service.botUtils.name, { adminChatId: 0, sendMessage: async () => {} });
-    registeredTokens.push(config.deps.service.image.name, config.deps.service.botUtils.name, "server");
+    Container.set(config.deps.service.lists.name, { admission: async () => "allowed" });
+    registeredTokens.push(config.deps.service.image.name, config.deps.service.botUtils.name,
+        config.deps.service.lists.name, "server");
 
-    require("../../../src/server").default();
+    jobRoot = await mkdtemp(".mini-app-server-test-");
+    fixture = miniAppFixture(jobRoot);
+    require("../../../src/server").default(fixture.services);
     httpServer = Container.get<Server<undefined>>("server");
     baseUrl = `http://127.0.0.1:${ httpServer.port }`;
   });
 
   after(async () => {
     await httpServer?.stop(true);
+    if (jobRoot) await rm(jobRoot, { recursive: true, force: true });
     for (const token of registeredTokens) Container.remove(token);
     if (stateDescriptor) Object.defineProperty(mongoose.connection, "readyState", stateDescriptor);
     else Reflect.deleteProperty(mongoose.connection, "readyState");
@@ -73,6 +86,281 @@ describe("[Unit] HTTP server", () => {
       assert.ok((await response.text()).includes(`<title>${ title }</title>`));
     }
   });
+
+  it("serves the compiled Angular shell and bundles", async () => {
+    let shell: string | undefined;
+    for (const path of [ "/mini-app", "/mini-app/", "/mini-app/client-route" ]) {
+      const response = await fetch(baseUrl + path);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type") ?? "", /text\/html/);
+      assert.equal(response.headers.get("cache-control"), "no-cache");
+      const html = await response.text();
+      assert.match(html, /<base href="\/mini-app\/">/);
+      assert.match(html, /<app-root>/);
+      shell ??= html;
+      assert.equal(html, shell);
+    }
+    assert.ok(shell);
+    const assets = [ ...shell.matchAll(/(?:src|href)="([^"]+\.(js|css))"/g) ];
+    assert.ok(assets.some(asset => asset[2] === "js"));
+    assert.ok(assets.some(asset => asset[2] === "css"));
+    for (const [ , path, extension ] of assets) {
+      const url = new URL(path, baseUrl + "/mini-app/");
+      assert.equal(url.origin, baseUrl);
+      const response = await fetch(url, { method: "HEAD" });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type") ?? "", extension === "js" ? /javascript/ : /text\/css/);
+      assert.match(response.headers.get("cache-control") ?? "", /immutable/);
+    }
+
+    for (const path of [
+      "src/main.ts", "src/app/app.html", "src/missing", "vendor/manifest.json", "bootstrap.js",
+      "missing.js", "package.json", "api/unknown", "api",
+    ]) {
+      assert.equal((await fetch(`${ baseUrl }/mini-app/${ path }`)).status, 404);
+    }
+  });
+
+  it("routes Mini App requests through Telegram authentication", async () => {
+    const response = await fetch(baseUrl + "/mini-app/api/session", { method: "POST" });
+    assert.equal(response.status, 401);
+    assert.equal(typeof (await response.json()).error, "string");
+  });
+
+  it("runs the signed Telegram flow using the compiled Mini App", async function () {
+    this.timeout(90_000);
+    const appUrl = baseUrl + "/mini-app";
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        permissions: [ "clipboard-read", "clipboard-write" ],
+      });
+      await context.route("https://telegram.org/js/telegram-web-app.js?65", route => route.fulfill({
+        contentType: "text/javascript",
+        body: `
+          window.Telegram = { WebApp: {
+            initData: new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") ?? "",
+            isVersionAtLeast: () => true,
+            ready() {},
+            expand() {},
+            shareMessage: (id, done) => done(id === "prepared-message"),
+            close: () => { document.documentElement.dataset.closed = "true"; }
+          } };
+        `,
+      }));
+
+      const pageErrors: string[] = [];
+      const compilerRequests: string[] = [];
+      const openMiniApp = async (launch = "", toolPath = "") => {
+        const page = await context.newPage();
+        page.on("pageerror", error => pageErrors.push(error.message));
+        page.on("request", request => {
+          const path = new URL(request.url()).pathname;
+          if (/^\/mini-app\/(?:src\/|vendor\/|bootstrap\.js$)/.test(path)) compilerRequests.push(path);
+        });
+        page.setDefaultTimeout(10_000);
+        await page.goto(appUrl + toolPath + launch);
+        return page;
+      };
+
+      const browserPage = await openMiniApp();
+      await browserPage.getByText("Abre a conversa privada com o bot", { exact: false }).waitFor();
+      await browserPage.close();
+
+      const expiredPage = await openMiniApp(signedLaunch(3700));
+      await expiredPage.getByText("A sessão expirou.", { exact: false }).waitFor();
+      await expiredPage.close();
+
+      const memberLaunch = signedLaunch(0, telegramUser.id + 1);
+      const memberPage = await openMiniApp(memberLaunch, "/audio");
+      const memberMenu = memberPage.getByRole('navigation', { name: 'Ferramentas' });
+      await memberMenu.waitFor();
+      assert.deepEqual((await memberMenu.getByRole('button').allTextContents()).map(label => label.trim()), [
+        'Preparar textos', 'Preparar áudio', 'Resultados',
+      ]);
+      assert.equal(memberPage.url(), appUrl + '/audio' + memberLaunch);
+      await memberPage.close();
+
+      const launch = signedLaunch();
+      const page = await openMiniApp(launch);
+      const { execFileSync } = await import('node:child_process');
+      const audioFile = {
+        name: 'meditacao.mp3', mimeType: 'audio/mpeg',
+        buffer: execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250',
+          '-t', '12', '-f', 'mp3', 'pipe:1' ]),
+      };
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const heading = (name: string) => page.getByRole('heading', { name, exact: true, level: 1 });
+      const menu = page.getByRole('navigation', { name: 'Ferramentas' });
+      const back = button('Voltar ao menu');
+      const checkView = async (name: string) => {
+        await heading(name).waitFor();
+        assert.ok(await heading(name).evaluate(element => element === document.activeElement));
+        assert.equal(await page.evaluate(() => window.scrollY), 0);
+        assert.equal(page.url(), appUrl + launch);
+      };
+      const openTool = async (name: string) => {
+        await menu.getByRole('button', { name, exact: true }).click();
+        await checkView(name);
+      };
+      const switchTool = async (name: string) => {
+        await back.click();
+        await checkView('Ferramentas');
+        await openTool(name);
+      };
+      const result = (heading: string) => page.getByRole('article').filter({
+        has: page.getByRole('heading', { name: heading, exact: true }),
+      });
+      const openResult = async (heading: string, media: 'img' | 'video' | 'audio') => {
+        await checkView('Resultados');
+        const article = result(heading);
+        await article.getByRole('button', { name: 'Abrir resultado' }).click().catch(async error => {
+          throw new Error(`The app could not open ${ heading }.\n${ await page.locator('main').innerText() }`, { cause: error });
+        });
+        await article.locator(media).waitFor();
+        assert.match((await article.getByRole('link', { name: /^Descarregar/ }).getAttribute('href')) ?? '', /^blob:/);
+      };
+      const meditation = "https://youtu.be/abcd1234\n\n*Bom dia*\n_Descrição_";
+      await menu.waitFor();
+      assert.deepEqual((await menu.getByRole('button').allTextContents()).map(label => label.trim()), [
+        'Preparar textos', 'Preparar áudio', 'Meditações do site', 'Criar capa com IA', 'Criar vídeo', 'Resultados',
+      ]);
+      await openTool('Preparar textos');
+      await button('Colar texto completo').click();
+      await page.getByLabel("Texto da meditação").fill(meditation);
+      await button('Preencher campos com este texto').click();
+      assert.equal(await page.getByLabel('Ligação do YouTube').inputValue(), 'https://youtu.be/abcd1234');
+      assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), 'Bom dia');
+      assert.equal(await page.getByLabel('Subtítulo (opcional)').inputValue(), 'Descrição');
+      await page.getByRole("button", { name: "Preparar textos" }).click();
+      const preview = page.getByRole("region", { name: "Pré-visualização para Telegram" });
+      await preview.waitFor();
+      assert.equal(await preview.locator("strong").textContent(), "Bom dia");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "result-title");
+      await page.getByRole("button", { name: "Partilhar no Telegram" }).click();
+      await page.getByText("Meditação partilhada.").waitFor();
+      const share = fixture.sends.find(s => s.method === 'savePreparedInlineMessage');
+      assert.match(String(share?.form.get('result')), /\*Bom dia\*/);
+      await page.getByText("Signal", { exact: true }).click();
+      await page.getByRole("button", { name: "Copiar texto" }).click();
+      await page.getByText("Texto para Signal copiado.").waitFor();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Bom dia\n\nDescrição/);
+      await switchTool('Preparar textos');
+      assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), '');
+      await switchTool('Preparar áudio');
+      await page.getByLabel('Ligação do YouTube').fill('https://youtu.be/example');
+      await page.getByLabel('Título', { exact: true }).fill('Uma manhã nova');
+      await button('Preparar textos').click();
+      await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
+      await button('Preparar pré-visualização do áudio').click();
+      await openResult('Pré-visualização do áudio', 'audio');
+      const reviewed = result('Pré-visualização do áudio');
+      assert.match(await reviewed.innerText(), /Uma manhã nova/);
+      await reviewed.getByRole('button', { name: 'Publicar no canal' }).click();
+      await reviewed.getByText('meditations', { exact: false }).waitFor();
+      const channelSends = () => fixture.sends.filter(s => s.method === 'sendAudio' && s.form.get('chat_id') === '@meditations');
+      assert.equal(channelSends().length, 0);
+      await reviewed.getByRole('button', { name: 'Confirmar publicação' }).click();
+      await result('Publicação no canal').getByText('Concluído', { exact: true }).waitFor();
+      assert.equal(channelSends().length, 1);
+      assert.match(String(channelSends()[0].form.get('caption')), /Uma manhã nova/);
+
+      await switchTool('Criar capa com IA');
+      await page.getByLabel('Título', { exact: true }).fill('Dar graças');
+      await button('Criar capa').click();
+      await openResult('Capa com IA', 'img');
+
+      await switchTool('Criar vídeo');
+      await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
+      const photo = page.getByLabel('Fotografia');
+      await photo.setInputFiles('files/rapaz.jpg');
+      await page.route('**/mini-app/api/video', async route => {
+        await back.and(page.locator(':disabled')).waitFor({ state: 'visible' });
+        await route.fulfill({ status: 422, json: { error: 'Não foi possível criar o vídeo.' } });
+      }, { times: 1 });
+      await button('Criar vídeo').click();
+      await page.getByRole('alert').getByText('Não foi possível criar o vídeo.').waitFor();
+      assert.ok(await back.isEnabled());
+      assert.ok(await heading('Criar vídeo').isVisible());
+      assert.match(await photo.inputValue(), /rapaz\.jpg$/);
+      assert.match(await page.getByLabel('Áudio da meditação').inputValue(), /meditacao\.mp3$/);
+      assert.equal(page.url(), appUrl + launch);
+      await button('Criar vídeo').click();
+      await openResult('Vídeo', 'video');
+
+      const openMeditationAction = async (name: string) => {
+        await back.click();
+        await checkView('Ferramentas');
+        await menu.getByRole('button', { name: 'Meditações do site', exact: true }).click();
+        await page.getByRole('menu', { name: 'Meditações do site' }).getByRole('menuitem', {
+          name, exact: true,
+        }).click();
+        await checkView(name);
+      };
+      await openMeditationAction('Próximas meditações');
+      await page.getByText('Uma pausa', { exact: false }).waitFor();
+      const findByDate = async () => {
+        await openMeditationAction('Procurar por data');
+        await page.getByLabel('Data da meditação').fill('2026-12-10');
+        await button('Procurar meditação').click();
+        await page.getByRole('heading', { name: 'Uma pausa' }).waitFor();
+      };
+      await findByDate();
+      await button('Obter áudio').click();
+      await openResult('Áudio do site', 'audio');
+
+      await findByDate();
+      await page.getByLabel('Nova imagem').setInputFiles('files/rapaz.jpg');
+      await button('Rever alteração').click();
+      await page.getByRole('img', { name: 'Nova imagem da meditação' }).waitFor();
+      assert.equal(fixture.writes.includes('image'), false);
+      await button('Confirmar substituição').click();
+      await result('Imagem do site').getByText('Concluído', { exact: true }).waitFor();
+      assert.ok(fixture.writes.includes('image'));
+
+      await openMeditationAction('Publicar meditação no site');
+      await page.getByLabel('Data da meditação').fill('2026-12-11');
+      await page.getByLabel('Título', { exact: true }).fill('Uma nova meditação');
+      await page.getByLabel('Autor').selectOption({ label: 'João' });
+      await page.getByRole('checkbox', { name: 'Oração' }).check();
+      await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
+      await button('Rever meditação').click();
+      await page.getByRole('heading', { name: 'Rever publicação' }).waitFor();
+      assert.equal(fixture.writes.includes('create'), false);
+      await button('Confirmar publicação no site').click();
+      await result('Publicação no site').getByText('Concluído', { exact: true }).waitFor();
+      assert.ok(fixture.writes.includes('create'));
+
+      await openMeditationAction('Sugerir etiquetas');
+      await page.getByLabel('Áudio em MP3').setInputFiles(audioFile);
+      await button('Sugerir etiquetas').click();
+      await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
+      assert.equal(await page.locator("html").getAttribute("data-closed"), null);
+
+      await page.reload();
+      await menu.waitFor();
+      await openTool('Resultados');
+      await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(compilerRequests, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  function signedLaunch(ageInSeconds = 0, id = telegramUser.id): string {
+    const params = new URLSearchParams({
+      auth_date: String(Math.floor(Date.now() / 1000) - ageInSeconds),
+      user: JSON.stringify({ ...telegramUser, id, first_name: "Test" }),
+    });
+    const data = [ ...params ].map(([ key, value ]) => `${ key }=${ value }`).join("\n");
+    const key = createHmac("sha256", "WebAppData").update(botToken).digest();
+    params.set("hash", createHmac("sha256", key).update(data).digest("hex"));
+    return "#" + new URLSearchParams({ tgWebAppData: params.toString() });
+  }
 
   it("serves both image URL forms and preserves encoded dots in IDs", async () => {
     for (const [ path, id ] of [

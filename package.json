@@ -7,15 +7,20 @@
   "engines": {
     "bun": "1.4.4"
   },
+  "workspaces": ["mini-app"],
   "scripts": {
     "start": "bun build/app.js",
     "dev": "bun run build && bun --no-orphans scripts/dev.mjs",
-    "build": "bun --bun run tsc -p tsconfig.json",
-    "typecheck": "bun --bun run tsc -p tsconfig.json --noEmit",
+    "dev:mini-app": "bun run --cwd mini-app dev",
+    "build": "bun run build:bot && bun run build:mini-app",
+    "build:bot": "bun --bun run tsc -p tsconfig.json",
+    "build:mini-app": "bun run --cwd mini-app build",
+    "typecheck": "bun --bun run tsc -p tsconfig.json --noEmit && bun run --cwd mini-app typecheck",
     "build:test": "bun --no-env-file -e 'require(\"node:fs\").rmSync(\"build-test\", { recursive: true, force: true })' && bun --bun run tsc -p tsconfig.test.json",
-    "test": "bun run build:test && bun --no-env-file --bun run mocha --require reflect-metadata \"build-test/test/unit/domain/**/*.test.js\" \"build-test/test/unit/service/**/*.test.js\"",
+    "test": "bun run build:mini-app && bun run test:bot",
+    "test:bot": "bun run build:test && bun --no-env-file --bun run mocha --require reflect-metadata \"build-test/test/unit/domain/**/*.test.js\" \"build-test/test/unit/service/**/*.test.js\"",
     "test-repos": "bun run build:test && bun --bun run env-cmd -f .test.env -- bun --no-env-file --bun run mocha --require reflect-metadata --require ./build-test/test/support/mongodb.hooks.js \"build-test/test/**/repo/**/*.test.js\"",
-    "test-services": "bun run build:test && bun --no-env-file --bun run mocha --require reflect-metadata \"build-test/test/unit/service/**/*.test.js\""
+    "test-services": "bun run build:mini-app && bun run build:test && bun --no-env-file --bun run mocha --require reflect-metadata \"build-test/test/unit/service/**/*.test.js\""
   },
   "dependencies": {
     "botgram": "^2.2.0",

@@ -6,14 +6,25 @@ import { Container } from "typedi";
 import config from "./config";
 import { filesFolder } from "./config/constants";
 import type IImageService from "./legacy/gallery/i-image.service";
+import { createMiniAppMedia } from "./service/mini-app-media/media";
+import { getMeditationWorkflows } from "./service/meditations/workflows";
+import { MiniAppJobs } from "./service/telegram-mini-app/jobs";
+import { maxUploadBytes } from "./service/telegram-mini-app/input";
 import IBotUtilsService from "./service/telegram-bot/interfaces/i-bot-utils.service";
+import type IListsService from "./service/telegram-bot/interfaces/i-lists.service";
+import { handleMiniAppApi, type MiniAppServices } from "./service/telegram-mini-app/api";
+import { serveMiniApp } from "./service/telegram-mini-app/static-site";
 
 const htmlHeaders = { 'Content-Type': 'text/html; charset=utf-8' };
 
-export default () => {
+export default (miniApp?: MiniAppServices) => {
 
   const imageService = Container.get(config.deps.service.image.name) as IImageService;
   const botUtils = Container.get(config.deps.service.botUtils.name) as IBotUtilsService;
+  const lists = Container.get<IListsService>(config.deps.service.lists.name);
+
+  const services = miniApp ?? { telegram: botUtils, lists, media: createMiniAppMedia(), site: getMeditationWorkflows(),
+    channel: process.env.CHANNEL, jobs: new MiniAppJobs() };
 
   const getImage = async (encodedId: string) => {
     let id: string;
@@ -55,11 +66,16 @@ export default () => {
   const server = serve({
     port: Number(process.env.PORT || 15000),
     hostname: '::',
+    maxRequestBodySize: maxUploadBytes,
     async fetch(request) {
+      const path = new URL(request.url).pathname.replace(/\/$/, '');
+      if (path === '/mini-app/api' || path.startsWith('/mini-app/api/'))
+        return handleMiniAppApi(request, services);
       if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response('Not found', { status: 404 });
 
-      const path = new URL(request.url).pathname.replace(/\/$/, '');
+      if (path === '/mini-app' || path.startsWith('/mini-app/')) return serveMiniApp(path);
+
       switch (path.toLowerCase()) {
         case '': {
           try {

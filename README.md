@@ -5,8 +5,19 @@ It prepares captioned audio for Telegram, formats text for Signal, and creates c
 
 ## Using the Telegram bot
 
-Use `/pt` to see the general commands available to you, `/pt_menu` to open the Portuguese interactive menu,
-and `/pt_info` for the walkthrough.
+Tap **Abrir** in the bot’s private chat to open the Mini App. Enter the YouTube link, title
+and optional subtitle, or paste the existing meditation text. Preview both versions, share
+the Telegram version to a chat you choose, or copy the Signal version. Add an MP3 to
+prepare an audio preview with its caption.
+
+Editors can use the forms to create a cover or video, manage meditations on the website,
+and publish a reviewed audio preview to the configured Telegram channel. Available tools
+depend on the bot’s configuration. Upload files directly in the app and open **Resultados**
+to check progress, play or download completed media, and see whether the private-chat copy
+arrived. In-app files are available for one hour after completion while the worker is running.
+
+Use `/pt` to see the general and meditation commands available to you,
+`/pt_menu` to open the Portuguese interactive menu, and `/pt_info` for the walkthrough.
 
 ### Preview a meditation
 

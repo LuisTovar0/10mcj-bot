@@ -1,0 +1,27 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "mini-app/src/app/features/site/meditations-site.html"
+        ],
+        "createdAt": "2026-12-10T16:04:19.795Z",
+        "reason": "Agent verified the Angular [src] binding points to an object URL created from the selected review image."
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "mini-app/src/app/features/jobs/job-result.html",
+          "mini-app/src/app/features/media/cover-form.html"
+        ],
+        "createdAt": "2026-12-10T16:25:48.859Z",
+        "reason": "Agent verified both Angular image bindings are populated from object URLs for fetched or user-selected images."
+      }
+    ]
+  }
+}

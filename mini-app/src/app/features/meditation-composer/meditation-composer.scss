@@ -1,0 +1,44 @@
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.versions {
+  display: flex;
+  margin-block: .75rem 1rem;
+
+  mat-button-toggle {
+    flex: 1;
+  }
+}
+
+.preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  > div + div {
+    margin-top: 1rem;
+  }
+
+  em {
+    display: block;
+  }
+}
+
+.hint + mat-card, mat-card + .actions {
+  margin-block-start: .625rem;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+}
+
+.copy-source {
+  width: 100%;
+}

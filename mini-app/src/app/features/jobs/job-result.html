@@ -1,0 +1,76 @@
+@let job = item();
+<article class="result-entry">
+    <mat-card appearance="outlined">
+        <mat-card-content class="card-stack">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3>{{ name() }}</h3>
+                <time [attr.datetime]="job.createdAt | date:'yyyy-MM-ddTHH:mm:ssZ'">{{ job.createdAt | date:'dd/MM HH:mm' }}</time>
+            </div>
+            <p role="status">{{ states[job.state] }}</p>
+            @if (job.state === "running") {
+                <mat-progress-bar mode="indeterminate" [attr.aria-label]="states.running" />
+            }
+            @if (job.error) {
+                <p class="error">{{ job.error }}</p>
+            }
+            @if (job.caption) {
+                <p class="caption">{{ job.caption }}</p>
+            }
+            @if (job.tags?.length) {
+                <ul>@for (tag of job.tags; track tag) {
+                    <li>{{ tag }}</li>
+                }</ul>
+            }
+            @if (job.delivery; as delivery) {
+                <p class="hint">{{ deliveries[delivery] }}</p>
+            }
+            @if (job.artifact; as file) {
+                @if (url(); as src) {
+                    @if (file.type.startsWith("image/")) {
+                        <img class="media-preview" [src]="src" alt="Capa gerada">
+                    } @else if (file.type.startsWith("video/")) {
+                        <video class="media-preview" [src]="src" controls playsinline></video>
+                    } @else if (file.type.startsWith("audio/")) {
+                        <audio [src]="src" controls></audio>
+                    }
+                    <a matButton="outlined" [href]="src" [download]="file.name">Descarregar {{ file.name }}</a>
+                } @else {
+                    <button matButton="outlined"
+                            type="button"
+                            [disabled]="busy() || expired()"
+                            (click)="perform('open')">
+                        {{ busy() ? "A aguardar…" : "Abrir resultado" }}
+                    </button>
+                }
+            }
+            @if (job.cancellable && job.state === "running") {
+                <button matButton="outlined" type="button" [disabled]="busy() || expired()" (click)="perform('cancel')">
+                    Cancelar tarefa
+                </button>
+            }
+            @if (channel(); as destination) {
+                @if (job.kind === "audio/preview" && job.state === "ready" && !publication()) {
+                    @if (confirm()) {
+                        <div class="publish-review card-stack">
+                            <p>Publicar este áudio e a legenda apresentada no canal <strong>{{ destination }}</strong>?
+                            </p>
+                            <div class="actions">
+                                <button matButton="filled" type="button" [disabled]="busy() || expired()"
+                                        (click)="perform('publish')">Confirmar publicação
+                                </button>
+                                <button matButton type="button" [disabled]="busy()" (click)="confirm.set(false)">
+                                    Voltar
+                                </button>
+                            </div>
+                        </div>
+                    } @else {
+                        <button matButton="outlined" type="button" [disabled]="busy() || expired()"
+                                (click)="confirm.set(true)">Publicar no canal
+                        </button>
+                    }
+                }
+            }
+            <p role="alert" class="error">{{ error() }}</p>
+        </mat-card-content>
+    </mat-card>
+</article>

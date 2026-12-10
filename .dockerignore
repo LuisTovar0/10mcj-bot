@@ -10,6 +10,13 @@
 !src/**
 !test/
 !test/**
+!mini-app/
+!mini-app/package.json
+!mini-app/angular.json
+!mini-app/tsconfig*.json
+!mini-app/.postcssrc.json
+!mini-app/src/
+!mini-app/src/**
 !files/
 !files/legacy-thumbnail-pieces/Rockwell-Bold.ttf
 !files/animation.mp4

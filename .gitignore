@@ -4,6 +4,8 @@ node_modules
 *.mp3
 build/
 build-test/
+/dist/
+/mini-app/.angular/
 *.png
 !files/thumbnail-examples/*.png
 temp/

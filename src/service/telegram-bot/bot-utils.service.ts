@@ -26,6 +26,10 @@ export default class BotUtilsService implements IBotUtilsService {
   }
 
   async apiMethod(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<void> {
+    await this.apiResult(method, params, signal);
+  }
+
+  async apiResult(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<unknown> {
     const url = new URL(`${ this.methodsUrl }/${ method }`);
     let options: RequestInit | undefined;
     if (params instanceof FormData) {
@@ -37,7 +41,7 @@ export default class BotUtilsService implements IBotUtilsService {
       // Fetch errors can include the token in the URL.
       throw new Error(`Telegram ${ method } request failed.`);
     });
-    const result = await response.json().catch(() => undefined) as { ok?: boolean } | undefined;
+    const result = await response.json().catch(() => undefined) as { ok?: boolean; result?: unknown } | undefined;
     const httpFailure = `Telegram ${ method } failed with HTTP ${ response.status }.`;
     if (result?.ok === false) {
       throw new TelegramRejection(response.ok ? `Telegram ${ method } was rejected.` : httpFailure);
@@ -45,6 +49,7 @@ export default class BotUtilsService implements IBotUtilsService {
     if (!response.ok) throw new Error(httpFailure);
     if (result?.ok !== true) throw new Error(`Telegram ${ method } returned an invalid response.`);
     console.log(`posted: /${ method }`);
+    return result.result;
   }
 
   async sendMessage(chatId: number, message: string) {

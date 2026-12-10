@@ -14,6 +14,7 @@ import { pngSignature, ThumbnailError, thumbnailLog } from "./thumbnail-job";
 const jobTimeoutMs = 8 * 60_000;
 
 interface ThumbnailRequest extends ThumbnailText {
+  signal?: AbortSignal;
   style?: ThumbnailStyle;
 
   acknowledge(): Promise<void>;
@@ -67,7 +68,7 @@ export default class AiThumbnailService {
     const started = performance.now();
     const timeoutMs = this.options.timeoutMs ?? jobTimeoutMs;
     const controller = new AbortController();
-    const { signal } = controller;
+    const signal = request.signal ? AbortSignal.any([ controller.signal, request.signal ]) : controller.signal;
     const timer = setTimeout(() => controller.abort(new ThumbnailError('timeout')), timeoutMs);
     const jobId = randomUUID();
     const directory = resolve(this.options.temp ?? tempFolder, `new-thumbnail-${ jobId }`);

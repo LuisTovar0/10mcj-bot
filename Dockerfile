@@ -9,15 +9,19 @@ RUN apt-get update \
 FROM base AS build
 
 COPY package.json bun.lock ./
+COPY mini-app/package.json ./mini-app/
 RUN bun install --frozen-lockfile
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY mini-app/angular.json mini-app/tsconfig*.json mini-app/.postcssrc.json ./mini-app/
+COPY mini-app/src ./mini-app/src
 RUN bun run build
 
 FROM base AS production-dependencies
 
 COPY package.json bun.lock ./
+COPY mini-app/package.json ./mini-app/
 RUN bun install --frozen-lockfile --production
 
 FROM base AS codex-cli
@@ -61,6 +65,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build --chown=bun:bun /app/build ./build
+COPY --from=build --chown=bun:bun /app/dist/mini-app/browser ./dist/mini-app/browser
 COPY --from=whisper /app/out/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=whisper /app/ggml-base.bin /opt/whisper/ggml-base.bin
 COPY --from=codex-cli /usr/local/bin/codex /usr/local/bin/codex
@@ -88,9 +93,10 @@ CMD ["bun", "--watch", "build/app.js"]
 FROM development AS test
 
 ENV NODE_ENV=test RUNNING_ENV=test
+COPY --from=build --chown=bun:bun /app/mini-app ./mini-app
 COPY --chown=bun:bun tsconfig.test.json ./
 COPY --chown=bun:bun test ./test
-RUN bun run typecheck && bun run test
+RUN bun run typecheck && bun run test:bot
 
 FROM runtime AS production
 

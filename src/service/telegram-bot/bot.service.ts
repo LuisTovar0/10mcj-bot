@@ -21,6 +21,16 @@ import type { messageCommand } from "./types/model";
 
 const botgram = require("botgram");
 
+export async function configureMiniAppButton(api: Pick<IBotUtilsService, 'apiMethod'>, url?: string) {
+  if (!url) return;
+  const parsed = URL.parse(url);
+  if (parsed?.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash)
+    throw new Error('MINI_APP_URL must be an HTTPS URL without credentials or a fragment.');
+  const form = new FormData();
+  form.set('menu_button', JSON.stringify({ type: 'web_app', text: 'Abrir', web_app: { url: parsed.href } }));
+  await api.apiMethod('setChatMenuButton', form, AbortSignal.timeout(10_000));
+}
+
 @Service()
 export default class BotService implements IBotService {
 
@@ -47,7 +57,23 @@ export default class BotService implements IBotService {
   async run() {
     const bot: Bot = botgram(this.token);
     this.registerCommands(bot);
+    try {
+      await configureMiniAppButton(this.botUtils, process.env.MINI_APP_URL);
+    } catch (error) {
+      console.error('Could not configure the Telegram Mini App menu button.', error.message);
+    }
     await this.botUtils.sendMessage(this.botUtils.adminChatId, 'Bot is running in ' + config.runningEnv);
+  }
+
+  private async workflowActions(update: PrivateChatUpdate) {
+    const actions: { id: CommandName; label: string }[] = [ { id: 'pt_testar', label: 'Pré-visualizar meditação' } ];
+    if (await this.listsService.canEdit(update)) {
+      if (this.meditations.enabled) actions.push({ id: 'pt_meditacoes', label: 'Meditações' });
+      if (this.imageCommands.aiEnabled) actions.push({ id: 'pt_img_ai', label: 'Criar capa com IA' });
+      actions.push({ id: 'pt_video', label: 'Criar vídeo' });
+      if (this.pt.isPtCommand('pt_enviar')) actions.push({ id: 'pt_enviar', label: 'Publicar meditação no canal' });
+    }
+    return actions;
   }
 
   registerCommands(bot: Bot): void {
@@ -142,15 +168,8 @@ export default class BotService implements IBotService {
     this.videos.register(menu, registerMenuAction);
 
     const menuKeyboard = async (update: PrivateChatUpdate) => {
-      const rows = [
-        [ menuButton('Pré-visualizar meditação', 'pt_testar') ],
-      ];
-      if (await this.listsService.canEdit(update)) {
-        if (this.meditations.enabled) rows.push([ menuButton('Meditações', 'pt_meditacoes') ]);
-        if (this.imageCommands.aiEnabled) rows.push([ menuButton('Criar capa com IA', 'pt_img_ai') ]);
-        rows.push([ menuButton('Criar vídeo', 'pt_video') ]);
-        if (this.pt.isPtCommand('pt_enviar')) rows.push([ menuButton('Publicar meditação no canal', 'pt_enviar') ]);
-      }
+      const workflows = await this.workflowActions(update);
+      const rows = workflows.map(action => [ menuButton(action.label, action.id) ]);
       rows.push([ menuButton('Ajuda', 'pt_info') ]);
       rows.push([ menuButton('Comandos disponíveis', 'pt'), menuButton('Estado da tarefa', 'mystatus') ]);
       rows.push([ menuButton('Cancelar tarefa', 'cancel'), menuButton('Boas-vindas', 'start') ]);

@@ -9,6 +9,8 @@ export default interface IListsService {
 
   isAdmin(msg: PrivateChatUpdate): boolean;
 
+  canEditUser(userId: number): Promise<boolean>;
+
   canEdit(msg: PrivateChatUpdate): Promise<boolean>;
 
   ensureEditor(msg: PrivateChatUpdate, activeWorkflow?: boolean): Promise<void>;

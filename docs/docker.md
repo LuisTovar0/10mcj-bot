@@ -39,10 +39,10 @@ For automatic rebuilds during development, run Compose in the foreground with wa
 docker compose up --build --watch
 ```
 
-Source changes are synced into the running container, where TypeScript recompiles and the bot
+Bot source changes are synced into the running container, where TypeScript recompiles and the bot
 restarts. Compilation errors are reported in the logs and the last successful build keeps running.
-Media changes are synced too. Changes to dependency manifests, TypeScript configuration,
-the Dockerfile, or `.dockerignore` rebuild the image and recreate the bot container. Changes
+Media changes are synced too. Changes to the Angular workspace, dependency manifests, TypeScript
+configuration, the Dockerfile, or `.dockerignore` rebuild the image and recreate the bot container. Changes
 to Compose configuration or `.env` require restarting the command. Press Ctrl+C to stop the stack.
 Without watch mode, rerun `docker compose up --build -d --wait` after changes.
 Run `docker build --target test .` to run the same checks as GitHub Actions.
@@ -59,6 +59,30 @@ docker compose down
 
 `docker compose down -v` also deletes the local MongoDB data volume. Run it only when you want to
 discard that database.
+
+### Testing the Mini App
+
+Docker Compose compiles the Angular Mini App during the image build and serves it at
+`http://127.0.0.1:15000/mini-app`. A normal browser tab prompts you to open it in Telegram.
+
+For frontend live reload, keep the bot running and start the Angular dev server from the
+repository root:
+
+```sh
+bun install --frozen-lockfile
+bun run dev:mini-app
+```
+
+Open `http://localhost:4200/mini-app/`. The dev server proxies the Mini App API to
+`127.0.0.1:15000`. If you changed the bot's host port, set `MINI_APP_BOT_PORT` when starting
+the Angular dev server.
+
+For an authenticated test, point an HTTPS tunnel at the Compose port and set the development
+bot’s `MINI_APP_URL` to the tunnel URL ending in `/mini-app`. Apply the setting with
+`docker compose up -d --force-recreate --wait bot` and tap **Abrir** in the development bot’s
+private chat. To test with live reload in Telegram, point the tunnel at port `4200`, pass its
+hostname as `--allowed-hosts <tunnel-hostname>` to `bun run dev:mini-app`, and update the
+development bot's `MINI_APP_URL` to that tunnel's HTTPS URL ending in `/mini-app/`.
 
 ## Production image on a Docker host
 

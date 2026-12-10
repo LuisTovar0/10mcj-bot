@@ -1,6 +1,9 @@
-import type { Message } from "./types/model";
+import type { Chat, User } from "./types/model";
 
-export type PrivateChatUpdate = Pick<Message, 'chat' | 'from'>;
+export interface PrivateChatUpdate {
+  chat: Pick<Chat, 'id' | 'type'>;
+  from?: Pick<User, 'id' | 'username'>;
+}
 
 const maxTelegramUserId = 2 ** 52 - 1;
 

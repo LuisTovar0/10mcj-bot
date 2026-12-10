@@ -10,6 +10,7 @@ export default interface IBotUtilsService {
   adminChatId: number;
 
   apiMethod(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<void>;
+  apiResult(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<unknown>;
 
   sendMessage(chatId: number, message: string): Promise<void>;
 

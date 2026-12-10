@@ -1,0 +1,138 @@
+@if (loading()) {
+    <mat-progress-bar mode="indeterminate" aria-label="A consultar o site" />
+    <p class="hint" role="status">A consultar o site…</p>
+}
+@switch (operation()) {
+    @case ("upcoming") {
+        @if (!loading() && !error()) {
+            <mat-list role="list" aria-label="Próximas meditações">
+                @for (record of upcoming(); track record.id) {
+                    <mat-list-item role="listitem" class="meditation-record">
+                        <time matListItemLine [attr.datetime]="record.date">{{ displayDate(record.date) }}</time>
+                        <strong matListItemTitle>{{ record.title }}</strong>
+                        <span matListItemLine>{{ record.author }}</span>
+                    </mat-list-item>
+                } @empty {
+                    <mat-list-item role="listitem">Não há meditações por publicar.</mat-list-item>
+                }
+            </mat-list>
+        }
+    }
+    @case ("find") {
+        <div [hidden]="review() !== null">
+            <form class="form-stack" (submit)="find($event, date.value)">
+                <mat-form-field appearance="outline"
+                                subscriptSizing="dynamic"
+                                floatLabel="always"
+                                [hideRequiredMarker]="true">
+                    <mat-label>Data da meditação</mat-label>
+                    <input matInput #date type="date" [value]="tomorrow" required (input)="resetLookup()">
+                </mat-form-field>
+                <button matButton="filled" type="submit" [disabled]="loading() || api.expired() || jobs.submitting()">
+                    Procurar meditação
+                </button>
+            </form>
+            @if (found(); as record) {
+                <mat-card appearance="outlined">
+                    <mat-card-content>
+                        <h3>{{ record.title }}</h3>
+                        <p>{{ displayDate(record.date) }} · {{ record.author }}</p>
+                    </mat-card-content>
+                    <mat-card-actions>
+                        <button matButton="outlined" type="button" [disabled]="jobs.submitting() || api.expired()"
+                                (click)="submit('meditations/audio', {date: record.date})">Obter áudio
+                        </button>
+                    </mat-card-actions>
+                </mat-card>
+                <form class="form-stack" (submit)="reviewImage($event, record, photo)">
+                    <label class="file-field">Nova imagem
+                        <input #photo type="file" accept="image/jpeg,image/png" required (change)="validate(photo)">
+                    </label>
+                    <button matButton="outlined" type="submit" [disabled]="jobs.submitting() || api.expired()">Rever
+                        alteração
+                    </button>
+                </form>
+            }
+        </div>
+    }
+    @case ("create") {
+        @if (choices(); as available) {
+            <form class="form-stack" [hidden]="review() !== null" #form (submit)="reviewCreation($event, form, audio)">
+                <mat-form-field appearance="outline"
+                                subscriptSizing="dynamic"
+                                floatLabel="always"
+                                [hideRequiredMarker]="true">
+                    <mat-label>Data da meditação</mat-label>
+                    <input matInput name="date" type="date" [value]="tomorrow" required>
+                </mat-form-field>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                    <mat-label>Título</mat-label>
+                    <input matInput name="title" type="text" required maxlength="255">
+                </mat-form-field>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                    <mat-label>Autor</mat-label>
+                    <select matNativeControl name="author" required>
+                        <option value="">Seleciona um autor</option>
+                        @for (author of available.authors; track author.id) {
+                            <option [value]="author.id">{{ author.name }}</option>
+                        }
+                    </select>
+                </mat-form-field>
+                <fieldset class="tag-field">
+                    <legend>Etiquetas</legend>
+                    <div class="tags grid sm:grid-cols-2">
+                        @for (tag of available.tags; track tag.id) {
+                            <mat-checkbox name="tags" [value]="tag.id">{{ tag.name }}</mat-checkbox>
+                        } @empty {
+                            <p>Não há etiquetas disponíveis.</p>
+                        }
+                    </div>
+                </fieldset>
+                <label class="file-field">Áudio da meditação
+                    <input #audio type="file" name="audio" required accept="audio/*" (change)="validate(audio)">
+                </label>
+                <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">Rever
+                    meditação
+                </button>
+            </form>
+        }
+    }
+    @case ("suggest") {
+        <form class="form-stack" (submit)="suggest($event, mp3)">
+            <label class="file-field">Áudio em MP3
+                <input #mp3 type="file" required accept=".mp3,audio/mpeg" (change)="validate(mp3)">
+            </label>
+            <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">Sugerir etiquetas
+            </button>
+        </form>
+    }
+}
+@if (review(); as draft) {
+    <mat-card appearance="outlined">
+        <mat-card-content class="card-stack">
+            <h3>{{ draft.kind === "meditations/create" ? "Rever publicação" : "Rever nova imagem" }}</h3>
+            <p><strong>{{ draft.title }}</strong><br>{{ displayDate(draft.date) }}</p>
+            @if (draft.author) {
+                <p>Autor · {{ draft.author }}<br>Etiquetas · {{ draft.tags }}</p>
+            }
+            @if (draft.kind === "meditations/create") {
+                <audio controls [src]="draft.url"></audio>
+            } @else {
+                <img class="media-preview" [src]="draft.url" alt="Nova imagem da meditação">
+            }
+            <p>{{ draft.file.name }}</p>
+        </mat-card-content>
+        <mat-card-actions class="actions">
+            <button matButton="filled" type="button" [disabled]="jobs.submitting() || api.expired()"
+                    (click)="submit(draft.kind, draft.body)">
+                {{ draft.kind === "meditations/create" ? "Confirmar publicação no site" : "Confirmar substituição" }}
+            </button>
+            <button matButton type="button" [disabled]="jobs.submitting()" (click)="dismissReview()">Voltar à edição
+            </button>
+        </mat-card-actions>
+    </mat-card>
+}
+<p role="alert" class="error">{{ error() }}</p>
+@if (error() && !loading() && (operation() === "upcoming" || (operation() === "create" && !choices()))) {
+    <button matButton="outlined" type="button" [disabled]="api.expired()" (click)="load()">Tentar novamente</button>
+}

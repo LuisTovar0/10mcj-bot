@@ -1,0 +1,113 @@
+@if (formatted(); as result) {
+    <section aria-labelledby="result-title">
+        <div class="section-head">
+            <h2 id="result-title" tabindex="-1" #resultTitle>Textos preparados</h2>
+            <button matButton type="button" (click)="edit()">Editar texto</button>
+        </div>
+        <mat-button-toggle-group class="versions" aria-label="Escolher versão" [value]="version()"
+                                 (change)="selectVersion($event.value)">
+            <mat-button-toggle value="telegram">Telegram</mat-button-toggle>
+            <mat-button-toggle value="signal">Signal</mat-button-toggle>
+        </mat-button-toggle-group>
+        @let isTelegram = version() === "telegram";
+        @let showShare = isTelegram && canShare;
+        @let preview = result.preview;
+        <p id="preview-label" class="hint">{{ isTelegram ? "Pré-visualização para Telegram" : "Texto para Signal" }}</p>
+        <mat-card appearance="outlined" role="region" aria-labelledby="preview-label" tabindex="0">
+            <mat-card-content class="preview">
+                @if (isTelegram) {
+                    <div>{{ preview.date }}</div>
+                    <div>
+                        <strong>{{ preview.title }}</strong>
+                        @if (preview.subtitle) {
+                            <em>{{ preview.subtitle }}</em>
+                        }
+                    </div>
+                    <div class="links">
+                        @if (httpUrl(preview.url); as url) {
+                            <a [href]="url" target="_blank" rel="noopener noreferrer">▶ YouTube</a>
+                        } @else {
+                            <span>{{ preview.url }}</span>
+                        }
+                        @if (httpUrl(preview.infoUrl); as url) {
+                            <a [href]="url" target="_blank" rel="noopener noreferrer">🌐 +Info</a>
+                        } @else {
+                            <span>{{ preview.infoUrl }}</span>
+                        }
+                    </div>
+                } @else {
+                    <div>{{ result.signal }}</div>
+                }
+            </mat-card-content>
+        </mat-card>
+        <div class="actions">
+            @if (showShare) {
+                <button matButton="filled" type="button" [disabled]="expired() || sharing()" (click)="share(result)">
+                    Partilhar no Telegram
+                </button>
+            }
+            <button [matButton]="showShare ? 'outlined' : 'filled'" type="button" (click)="copy(result)">
+                {{ isTelegram ? "Copiar Markdown" : "Copiar texto" }}
+            </button>
+        </div>
+        @if (audioMode()) {
+            <form class="form-stack" (submit)="prepareAudio($event, result)">
+                <label class="file-field">Áudio da meditação
+                    <input type="file" #audio accept="audio/*" required (change)="file.set(selectFile(audio))">
+                </label>
+                <p class="hint">Até 20 MB. Guarda a pré-visualização para ouvir o áudio com esta legenda.</p>
+                <button matButton="filled" type="submit" [disabled]="submitting() || expired()">
+                    {{ submitting() ? "A enviar…" : "Preparar pré-visualização do áudio" }}
+                </button>
+            </form>
+        }
+        <p class="feedback" role="status">{{ resultStatus() }}</p>
+        @if (manualCopy(); as textToCopy) {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="copy-source">
+                <mat-label>Texto para copiar</mat-label>
+                <textarea matInput #copySource readonly rows="6" [value]="textToCopy"></textarea>
+            </mat-form-field>
+        }
+    </section>
+} @else {
+    <button matButton="outlined" type="button" [disabled]="formatting() || expired()" (click)="switchEntry()">
+        {{ paste() ? (text().trim() ? "Preencher campos com este texto" : "Preencher campos") : "Colar texto completo" }}
+    </button>
+    <form class="form-stack" (submit)="prepare($event)">
+        @if (!paste()) {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                <mat-label>Ligação do YouTube</mat-label>
+                <input matInput #meditation type="url" maxlength="2048" required #link
+                       [value]="url()" (input)="url.set(link.value)" placeholder="https://youtu.be/…">
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                <mat-label>Título</mat-label>
+                <input matInput #heading type="text" required maxlength="255" [value]="title()"
+                       (input)="title.set(heading.value)">
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Subtítulo (opcional)</mat-label>
+                <input matInput
+                       #sub
+                       type="text"
+                       maxlength="1024"
+                       [value]="subtitle()"
+                       (input)="subtitle.set(sub.value)">
+            </mat-form-field>
+        } @else {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                <mat-label>Texto da meditação</mat-label>
+                <textarea matInput #meditation rows="6" required maxlength="4096" aria-describedby="format-error"
+                          [readOnly]="formatting()" [value]="text()" (input)="text.set(meditation.value)"
+                          placeholder="https://youtu.be/…&#10;&#10;*Uma pausa para escutar*&#10;_Encontrar silêncio no dia a dia_"></textarea>
+                <mat-hint>Cola a ligação do YouTube, deixa uma linha em branco e escreve o título.
+                    Podes acrescentar um subtítulo na linha seguinte.
+                </mat-hint>
+            </mat-form-field>
+        }
+        <p id="format-error" role="alert" class="error feedback">{{ formatError() }}</p>
+        <button matButton="filled" type="submit" [disabled]="expired() || formatting()">
+            {{ formatting() ? "A preparar…" : "Preparar textos" }}
+        </button>
+    </form>
+}

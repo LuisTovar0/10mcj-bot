@@ -48,12 +48,7 @@ export default class MediaQuota {
   }
 
   async deliver(reservation: MediaReservation, send: () => Promise<void>, signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
-    if (!await this.repo.beginUpload(reservation, this.now())) throw new Error('Media reservation expired.');
-    if (signal?.aborted) {
-      await this.release(reservation, 'uploading');
-      signal.throwIfAborted();
-    }
+    await this.beginDelivery(reservation, signal);
     try {
       await send();
     } catch (error) {
@@ -62,6 +57,25 @@ export default class MediaQuota {
       }
       throw error;
     }
+    await this.recordDelivery(reservation);
+  }
+
+  // The private file is ready for the authenticated user, regardless of the separate Telegram copy.
+  async completeWebResult(reservation: MediaReservation, signal: AbortSignal): Promise<void> {
+    await this.beginDelivery(reservation, signal);
+    await this.recordDelivery(reservation);
+  }
+
+  private async beginDelivery(reservation: MediaReservation, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (!await this.repo.beginUpload(reservation, this.now())) throw new Error('Media reservation expired.');
+    if (signal?.aborted) {
+      await this.release(reservation, 'uploading');
+      signal.throwIfAborted();
+    }
+  }
+
+  private async recordDelivery(reservation: MediaReservation): Promise<void> {
     // The slot stays occupied if the send succeeds but recording the confirmation fails.
     await this.repo.complete(reservation).catch(() => {
       console.warn('[media-quota] Could not record confirmed delivery.');

@@ -22,7 +22,12 @@ services:
           path: ./src
           target: /app/src
           exec:
-            command: [ "bun", "run", "build" ]
+            command: [ "bun", "run", "build:bot" ]
+        - action: rebuild
+          path: ./mini-app
+          ignore:
+            - node_modules/
+            - .angular/
         - action: sync
           path: ./files
           target: /app/files

@@ -1,0 +1,66 @@
+@if (defaults(); as initial) {
+    <form class="form-stack" #form (submit)="create($event, form)">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+            <mat-label>Título</mat-label>
+            <input matInput type="text" name="title" maxlength="255" required>
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always" [hideRequiredMarker]="true">
+            <mat-label>Data</mat-label>
+            <input matInput type="date" name="date" [value]="initial.date" required>
+        </mat-form-field>
+        <div class="grid gap-4 sm:grid-cols-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Disposição</mat-label>
+                <select matNativeControl name="layout" [value]="initial.layout">
+                    <option value="vertical">Vertical</option>
+                    <option value="horizontal">Horizontal</option>
+                </select>
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Modelo</mat-label>
+                <select matNativeControl
+                        #model
+                        name="template"
+                        [value]="template()"
+                        (change)="template.set(model.value)">
+                    <option value="regular">Regular</option>
+                    <option value="special">Especial</option>
+                </select>
+            </mat-form-field>
+        </div>
+        @if (template() === "special") {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
+                <mat-label>Etiqueta especial</mat-label>
+                <input matInput type="text" name="specialTag" maxlength="255" required>
+            </mat-form-field>
+        }
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always" [hideRequiredMarker]="true">
+            <mat-label>Cor da linha</mat-label>
+            <input matInput
+                   class="color-input"
+                   name="separatorColor"
+                   type="color"
+                   [value]="initial.separatorColor"
+                   required>
+        </mat-form-field>
+        <mat-card appearance="outlined">
+            <mat-card-content>
+                <p>{{ uploadUrl() ? "Nova imagem de fundo" : initial.backgroundLabel }}</p>
+                <img class="media-preview" [src]="uploadUrl() || backgroundUrl()" alt="Imagem de fundo da capa">
+            </mat-card-content>
+        </mat-card>
+        <label class="file-field">Substituir imagem de fundo (opcional)
+            <input #photo name="background" type="file" accept="image/jpeg,image/png" (change)="showPhoto(photo)">
+        </label>
+        <p role="alert" class="error">{{ error() }}</p>
+        <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">
+            {{ jobs.submitting() ? "A enviar…" : "Criar capa" }}
+        </button>
+    </form>
+} @else if (loading()) {
+    <mat-progress-bar mode="indeterminate" aria-label="A carregar os dados da capa" />
+    <p role="status">A carregar os dados da capa…</p>
+} @else {
+    <p role="alert" class="error">{{ error() }}</p>
+    <button matButton="outlined" type="button" [disabled]="api.expired()" (click)="load()">Tentar novamente</button>
+}

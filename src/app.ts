@@ -10,7 +10,6 @@ import IBotService from "./service/telegram-bot/interfaces/i-bot.service";
 
 async function app() {
   loaders();
-  server();
 
   //make sure our audios folder exists, or clean it
   async function newCleanFolder(folderName: string) {
@@ -19,6 +18,7 @@ async function app() {
   }
 
   await newCleanFolder(tempFolder);
+  server();
 
   // set up and run the bot
   const bot = Container.get(config.deps.service.bot.name) as IBotService;

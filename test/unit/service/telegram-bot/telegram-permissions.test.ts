@@ -18,11 +18,11 @@ import type IInRequestService from "../../../../src/service/interfaces/i-in-requ
 import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
 import type IVideoService from "../../../../src/service/interfaces/i-video.service";
 import { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
-import { TagSuggestions } from "../../../../src/service/meditations/media";
+import { mediaDirectory, TagSuggestions } from "../../../../src/service/meditations/media";
 import { MeditationSite } from "../../../../src/service/meditations/site";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
-import { theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
+import { getFullInfo, theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
 import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
 import type { InlineKeyboardButton } from "../../../../src/service/telegram-bot/types/model";
 import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
@@ -116,6 +116,7 @@ describe("Telegram permissions through Botgram", () => {
   let whitelist: TestList;
   let blacklist: TestList;
   let bot: TestBot;
+  let botService: InstanceType<typeof BotService>;
   let replies: string[];
   let keyboard: InlineKeyboardButton[][] | undefined;
   let messageId: number;
@@ -137,6 +138,7 @@ describe("Telegram permissions through Botgram", () => {
   let currentTime: Date;
   let registerBot: (channel: string | null) => void;
   let renderer: IVideoService;
+  let media: import("../../../../src/service/mini-app-media/media").MiniAppMedia;
   let videoOutput: string | undefined;
   let failUpload: boolean;
   let loseUploadResponse: boolean;
@@ -258,20 +260,32 @@ describe("Telegram permissions through Botgram", () => {
       async getLastWeekRequests() { return [ { user: "editor", requests: 2 } ]; },
     } as IInRequestService;
     const lists = new ListsService(whitelist, blacklist, botUtils);
-    const images = new ThumbnailCommands(lists, memory, {
+    const { CoverPreferences }: typeof import("../../../../src/service/thumbnail/cover-preferences") = require("../../../../src/service/thumbnail/cover-preferences");
+    const uploadedPhotos = new Map<number, Buffer>();
+    const preferences = new CoverPreferences({
       async getById(id) {
         const file = gallery.get(id);
         return file ? { domainId: id, file: { domainId: id, file, id } } : null;
       },
-    }, botUtils, {
+    }, {
       async getUserById(id) {
         return new SimpleUser({
           id, chosenPhotoId: legacyBackgrounds.get(id), lastThumbnailBackground: savedBackgrounds.get(id),
           lastAiThumbnailStyle: savedStyles.get(id),
         });
       },
-      async saveThumbnailPreferences(id, background, style) { await writePreferences(id, background, style); },
-    } as ISimpleUserService, ai, quota);
+      async saveThumbnailPreferences(id, background, style, uploaded) {
+        await writePreferences(id, background, style);
+        if (uploaded) uploadedPhotos.set(id, uploaded);
+      },
+      async uploadedBackground(id, hash) {
+        const source = savedBackgrounds.get(id);
+        return source?.kind === 'uploaded' && source.id === hash ? uploadedPhotos.get(id) : undefined;
+      },
+    } as ISimpleUserService);
+    const images = new ThumbnailCommands(lists, memory, preferences, botUtils, ai, quota);
+    const { MiniAppMedia }: typeof import("../../../../src/service/mini-app-media/media") = require("../../../../src/service/mini-app-media/media");
+    media = new MiniAppMedia(preferences, ai, renderer, quota, botUtils);
 
     bot = botgram(testEnv.BOT_TOKEN, { autodetect: false });
     bot.stop();
@@ -381,7 +395,8 @@ describe("Telegram permissions through Botgram", () => {
       const pt = new PtService(memory, botUtils, lists);
       if (previousChannel === undefined) delete process.env.CHANNEL;
       else process.env.CHANNEL = previousChannel;
-      new BotService(requests, botUtils, memory, lists, pt, images, renderer, quota).registerCommands(bot);
+      botService = new BotService(requests, botUtils, memory, lists, pt, images, renderer, quota);
+      botService.registerCommands(bot);
     };
     registerBot(testEnv.CHANNEL);
   });
@@ -441,6 +456,22 @@ describe("Telegram permissions through Botgram", () => {
   async function videoCleaned() {
     return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
   }
+
+  it('sets the default Telegram Mini App button only when an HTTPS URL is configured', async () => {
+    const { configureMiniAppButton } = require('../../../../src/service/telegram-bot/bot.service') as
+        typeof import('../../../../src/service/telegram-bot/bot.service');
+    const api = new BotUtilsService();
+    await configureMiniAppButton(api);
+    await assert.rejects(configureMiniAppButton(api, 'http://example.test/mini-app'), /HTTPS/);
+    assert.deepEqual(telegramMethods, []);
+    const url = 'https://example.test/mini-app';
+    await configureMiniAppButton(api, url);
+    assert.deepEqual(telegramMethods, [ 'setChatMenuButton' ]);
+    assert.equal(telegramUploads[0].has('chat_id'), false);
+    assert.deepEqual(JSON.parse(String(telegramUploads[0].get('menu_button'))), {
+      type: 'web_app', text: 'Abrir', web_app: { url },
+    });
+  });
 
   it('restricts the meditations menu and rechecks access on navigation, uploads and confirmation', async () => {
     await send(visitorId, '/pt_meditacoes');
@@ -778,6 +809,76 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(file.type, 'video/mp4');
     assert.equal(file.name, 'meditacao.mp4');
     assert.equal(await file.text(), 'test video');
+  });
+
+  it('retains the web video after private delivery fails and respects the chat renderer lock', async () => {
+    await whitelist.add(editorId);
+    await mediaDirectory(async dir => {
+      const files = { audio: new Blob(['audio bytes']), photo: new Blob(['photo bytes']) };
+      const signal = new AbortController().signal;
+      let unpause!: () => void;
+      const paused = new Promise<void>(resolve => { unpause = resolve; });
+      const create = renderer.createVideo;
+      renderer.createVideo = async (...args) => {
+        const seconds = await create(...args);
+        await paused;
+        return seconds;
+      };
+      const job = media.createVideo(editorId, files, dir, signal, async () => {});
+      try {
+        await eventually(() => !!videoOutput);
+        for (const msg of ['/pt_video', audio, photo]) await send(adminId, msg);
+        assert.match(replies.at(-1)!, /outro vídeo/);
+        assert.equal(quotaRepo.count(adminId, 'video'), 0);
+      } finally { unpause(); }
+      const result = await job;
+      failUpload = true;
+      await assert.rejects(result.deliver());
+      assert.equal(quotaRepo.count(editorId, 'video', 'delivered'), 1);
+      assert.equal(await readFile(result.path, 'utf8'), 'test video');
+      assert.equal(await memory.getCommand(adminId), 'pt_video');
+      assert.equal(telegramUploads[0].get('chat_id'), String(editorId));
+    });
+  });
+
+  it('releases web render capacity and its quota when cancelled, even if the encoder has produced an output', async () => {
+    await mediaDirectory(async dir => {
+      const files = { audio: new Blob(['audio bytes']), photo: new Blob(['photo bytes']) };
+      const controller = new AbortController();
+      const create = renderer.createVideo;
+      renderer.createVideo = async (...args) => {
+        const seconds = await create(...args);
+        controller.abort();
+        return seconds;
+      };
+      await assert.rejects(media.createVideo(adminId, files, dir, controller.signal, async () => {}), { name: 'AbortError' });
+      assert.equal(quotaRepo.count(adminId, 'video'), 0);
+      assert.deepEqual(telegramMethods, []);
+      renderer.createVideo = create;
+      await mediaDirectory(retry => media.createVideo(adminId, files, retry, new AbortController().signal, async () => {}));
+      assert.equal(quotaRepo.count(adminId, 'video', 'delivered'), 1);
+    });
+  });
+
+  it('restores a privately uploaded cover background for chat and rejects a stale web review', async () => {
+    await mediaDirectory(async dir => {
+      const { date, style, backgroundHash } = await media.coverDefaults(editorId);
+      const input = { date, style, backgroundHash, title: 'Oração' };
+      const signal = new AbortController().signal;
+      const background = new Uint8Array(await readFile(`${ filesFolder }/rapaz.jpg`));
+      const result = await media.createCover(editorId, { ...input, background: new Blob([background]) }, dir, signal, async () => {});
+      assert.equal(savedBackgrounds.get(editorId)?.kind, 'uploaded');
+      assert.equal(quotaRepo.count(editorId, 'image', 'delivered'), 1);
+      await result.deliver();
+      const stale = { ...input, backgroundHash: 'unreviewed' };
+      await assert.rejects(media.createCover(editorId, stale, dir, signal, async () => {}), /fundo mudou/);
+      assert.equal(quotaRepo.count(editorId, 'image'), 1);
+      await whitelist.add(editorId);
+      await send(editorId, '/pt_img_ai Outro título');
+      assert.match(replies.at(-1)!, /Imagem enviada na aplicação/);
+      assert.deepEqual(reviewPhotos.at(-1)?.photo, await media.coverBackground(editorId));
+      assert.equal((await media.coverDefaults(adminId)).backgroundLabel, 'Imagem incluída (rapaz.jpg)');
+    });
   });
 
   it("keeps a busy editor's draft and cancels the running render before delivery", async () => {

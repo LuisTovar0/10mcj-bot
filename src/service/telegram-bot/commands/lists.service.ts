@@ -33,9 +33,13 @@ export default class ListsService implements IListsService {
     return 'development';
   }
 
+  async canEditUser(userId: number): Promise<boolean> {
+    return !(await this.blacklistRepo.contains(userId)) && await this.isApproved(userId);
+  }
+
   async canEdit(msg: PrivateChatUpdate): Promise<boolean> {
     const sender = privateSender(msg);
-    return !!sender && !(await this.blacklistRepo.contains(sender.id)) && await this.isApproved(sender.id);
+    return !!sender && await this.canEditUser(sender.id);
   }
 
   async ensureEditor(msg: PrivateChatUpdate, activeWorkflow = false): Promise<void> {

@@ -42,9 +42,34 @@ Formatting text for Signal does not send messages to Signal.
 
 ## HTTP server
 
-`src/server.ts` serves `/`, `/images`, and `/image/:id` (also with a `.png` suffix).
-These image routes have no authentication, so the Fly deployment keeps the server private.
+`src/server.ts` serves the public landing page and the legacy gallery at `/images` and
+`/image/:id` (also with a `.png` suffix). It serves the compiled Angular app at `/mini-app`.
+Existing Mini App tool URLs still serve `index.html` and open the tools menu. The server
+revalidates the HTML and caches bundles by their content hashes.
 `/health` reports whether MongoDB is connected and is used by Fly's readiness check.
+
+## Telegram Mini App
+
+The Mini App is an Angular CLI application in the root Bun workspace. Its Portuguese forms use
+Angular Material components and theme tokens, with Tailwind CSS for layout utilities. The production build writes
+to `dist/mini-app/browser/`. Docker builds and serves the browser assets and the matching API
+in the same worker image.
+
+Angular sends Telegram’s signed launch data to the same-origin `/mini-app/api/` endpoints.
+The backend verifies it on each request. The session returns the user's available tools and
+recent jobs. Each workflow calls application services using the verified user ID. The chat
+commands use the same formatter, media generators, cover preferences, quotas and site operations.
+Web uploads and form drafts are independent of active chat conversations.
+
+Form submissions that start a job use a client-generated idempotency key. The worker accepts
+bounded multipart uploads and exposes authenticated status, cancellation and result endpoints.
+A finished media file is available in the app even if delivery to the user's private chat fails.
+The worker removes results one hour after completion and clears temporary files on startup.
+Publishing a preview to the configured Telegram channel requires an explicit confirmation.
+Site publication and image replacement have their own confirmation forms.
+
+Run `bun run dev:mini-app` alongside the bot for live reload. The dev server proxies API calls
+to the bot. See [local Mini App testing](docker.md#testing-the-mini-app) for testing in Telegram.
 
 ## Builds and tests
 
@@ -66,10 +91,11 @@ bun run typecheck
 bun run test
 ```
 
-`bun run test` rebuilds `build-test/` from `tsconfig.test.json` and runs the domain and service tests
-offline with Mocha. Compilation preserves the decorator metadata used by TypeDI. Clearing the
-compiled test directory keeps tests that moved or were deleted from running again. The Telegram and
-thumbnail tests are grouped under `test/unit/service/`.
+`bun run test` builds the Mini App, rebuilds `build-test/` from `tsconfig.test.json`, and runs the domain
+and service tests offline with Mocha. The HTTP and browser tests exercise the compiled Mini App.
+Compilation preserves the decorator metadata used by TypeDI. Clearing the compiled test directory
+keeps tests that moved or were deleted from running again. The Telegram and thumbnail tests are
+grouped under `test/unit/service/`.
 Use `bun run test-services` for the service suite alone. The shorter `bun test` command invokes Bun's
 built-in test runner.
 
@@ -77,7 +103,7 @@ For the repository tests, create an ignored `.test.env` with `RUNNING_ENV=test`,
 and a `MONGODB_URL` pointing to a disposable database. Run `bun run test-repos`. This command
 overrides inherited settings with values from `.test.env`. The tests write records to that database.
 
-For a production build, run `bun run build` to compile the application. With the
+For a production build on the host, run `bun run build` to compile the bot and the Mini App. With the
 [runtime configuration](docker.md#configuration) in place, `bun run start` launches the compiled bot.
 
 The Mocha-only `glob` and `minimatch` overrides in `package.json` preserve security fixes.
