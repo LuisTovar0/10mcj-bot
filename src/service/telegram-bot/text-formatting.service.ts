@@ -11,6 +11,8 @@ interface AllInfo extends TextInfo {
   date: string;
 }
 
+export const telegramInfoUrl = 'https://t.me/dezmincomjesus/424';
+
 export function inRequestsToString(reqs: NumberOfRequestsByUser) {
   let res = '';
   reqs.forEach(req => {
@@ -52,7 +54,7 @@ https://youtu.be/dQw4w9WgXcQ\n\n\u{23F9}\u{1F649} *Para quê ouvir funk?*`);
 
 export function telegramSignalPT({ date, descr1, descr2, url }: AllInfo) {
   const telegram = `${ date }\n\n*${ descr1 }*${ descr2 ? `\n_${ descr2 }_` : `` }\n\n[\u{25B6} YouTube](${ url })\
-          [\u{1F310} +Info](https://t.me/dezmincomjesus/424)`;
+          [\u{1F310} +Info](${ telegramInfoUrl })`;
   const signal = `${ date }\n\n${ descr1 }${ descr2 ? `\n\n` + descr2 : `` }\n\n\u{25B6} YouTube: ${ url }\n\n\u{1F310} +Info: https://10minutoscomjesus.org`;
 
   return { telegram, signal };

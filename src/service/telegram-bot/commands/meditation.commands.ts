@@ -1,12 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { VideoInputError } from '../../interfaces/i-video.service';
-import { cleanAudio, mediaDirectory, TagSuggestions } from '../../meditations/media';
+import { mediaDirectory } from '../../meditations/media';
 import {
   type Choice, displayDate, lisbonDay, type Meditation, MeditationError, parseDate,
 } from '../../meditations/meditation';
-import { meditationCredentials } from '../../meditations/session';
-import { MeditationSite } from '../../meditations/site';
+import { getMeditationWorkflows } from '../../meditations/workflows';
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from '../bot-menu';
 import type IBotUtilsService from '../interfaces/i-bot-utils.service';
 import type { Convo, default as IConvoMemoryService } from '../interfaces/i-convo-memory.service';
@@ -58,28 +57,24 @@ export function textPages(lines: string[], budget = 3300): string[] {
 }
 
 export class MeditationCommands {
-  private readonly site?: MeditationSite;
-  private readonly suggestions = new TagSuggestions();
+  private readonly workflows = getMeditationWorkflows();
   private readonly jobs = new Map<number, AbortController>();
 
   constructor(private convos: IConvoMemoryService, private lists: IListsService, private api: IBotUtilsService,
-              private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {
-    const credentials = meditationCredentials();
-    if (credentials) this.site = new MeditationSite(credentials);
-  }
+              private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
-  get enabled() { return !!this.site; }
+  get enabled() { return this.workflows.enabled; }
 
   cancel(id: number) { this.jobs.get(id)?.abort(); }
 
   register(menu: BotMenu, register: RegisterMenuAction) {
-    if (!this.site) return;
+    if (!this.enabled) return;
     register('pt_meditacoes', async msg => {
       const current = await this.convos.wholeConvo(msg.chat.id);
       await this.lists.ensureEditor(msg, isWorkflow(current));
       const convo: Workflow = { command: 'pt_meditacoes', data: { meditation: { step: 'menu', page: 0 } } };
       const rows = [ [ menuButton('Meditações por publicar', 'pt_med_list') ], [ menuButton('Obter meditação', 'pt_med_get') ] ];
-      if (this.suggestions.enabled) rows.push([ menuButton('Sugerir etiquetas', 'pt_med_suggest') ]);
+      if (this.workflows.suggestionsEnabled) rows.push([ menuButton('Sugerir etiquetas', 'pt_med_suggest') ]);
       rows.push([ menuButton('Alterar imagem', 'pt_med_image') ]);
       rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ], cancel);
       if (isWorkflow(current)) {
@@ -113,7 +108,7 @@ export class MeditationCommands {
         });
 
     action('pt_med_list', [ 'menu' ], async (msg, convo, draft) => {
-      draft.records = await this.site!.upcoming(lisbonDay());
+      draft.records = await this.workflows.upcoming();
       draft.step = 'list';
       await this.showPage(msg.chat.id, menu, convo);
     });
@@ -130,12 +125,12 @@ export class MeditationCommands {
       await menu.prompt(msg.chat.id, convo, datePrompt);
     });
     action('pt_med_publish', [ 'menu' ], async (msg, convo, draft) => {
-      Object.assign(draft, await this.site!.choices());
+      Object.assign(draft, await this.workflows.choices());
       draft.step = 'publishDate';
       await menu.prompt(msg.chat.id, convo, datePrompt);
     });
     action('pt_med_suggest', [ 'menu' ], async (msg, convo, draft) => {
-      if (!this.suggestions.enabled) throw new MeditationError('tags');
+      if (!this.workflows.suggestionsEnabled) throw new MeditationError('tags');
       draft.step = 'mp3';
       await menu.prompt(msg.chat.id, convo, 'Envia a meditação em MP3 para sugerir etiquetas.');
     });
@@ -201,7 +196,7 @@ export class MeditationCommands {
         if (draft.step === 'getDate') return this.deliverAudio(msg, menu, date);
         draft.date = date;
         if (draft.step === 'imageDate') {
-          draft.record = await this.site!.find(date);
+          draft.record = await this.workflows.find(date);
           draft.step = 'photo';
           return prompt(`Envia a nova foto para «${ draft.record.title }» (${ displayDate(date) }).`);
         }
@@ -277,7 +272,7 @@ export class MeditationCommands {
     return mediaDirectory(async dir => {
       const path = join(dir, 'media');
       await downloadVideoInput(this.api, kind, file, path, signal);
-      return readFile(path);
+      return new Blob([new Uint8Array(await readFile(path))], {type: kind === 'photo' ? 'image/jpeg' : 'audio/mpeg'});
     });
   }
 
@@ -288,22 +283,23 @@ export class MeditationCommands {
     const signal = AbortSignal.timeout(120_000);
     if (draft.step === 'imageReview') {
       const photo = await this.download(draft.file!, 'photo', signal);
-      await this.site!.replaceImage(draft.record!, new Blob([ new Uint8Array(photo) ], { type: 'image/jpeg' }), authorize);
+      // Telegram's photo attachment is already a JPEG.
+      await this.workflows.replaceImage(draft.record!, photo, authorize, file => file);
       return menu.send(id, 'Imagem alterada.', back);
     }
-    const audio = await cleanAudio(await this.download(draft.file!, 'audio', signal), signal);
-    await this.site!.create({
+    const audio = await this.download(draft.file!, 'audio', signal);
+    await this.workflows.create({
       date: draft.date!, title: draft.title!, author: draft.author!, tags: draft.selected!, audio,
-    }, authorize);
+    }, authorize, signal);
     await menu.send(id, 'Meditação publicada.', back);
   }
 
   private async deliverAudio(msg: PrivateChatUpdate, menu: BotMenu, date: string) {
     const signal = AbortSignal.timeout(120_000);
-    const result = await this.site!.audio(date);
+    const result = await this.workflows.audio(date, signal);
     const body = new FormData();
     body.set('chat_id', String(msg.chat.id));
-    body.set('audio', await cleanAudio(result.bytes, signal), 'meditacao.mp3');
+    body.set('audio', result.audio, 'meditacao.mp3');
     body.set('caption', result.title);
     await this.lists.ensureEditor(msg, true);
     await this.api.apiMethod('sendAudio', body, signal);
@@ -313,7 +309,7 @@ export class MeditationCommands {
 
   private async startSuggestions(msg: PrivateChatUpdate, menu: BotMenu, convo: Workflow, file: string) {
     const id = msg.chat.id;
-    if (!this.suggestions.enabled) throw new MeditationError('tags');
+    if (!this.workflows.suggestionsEnabled) throw new MeditationError('tags');
     if (this.jobs.size) throw new MeditationError('busy');
     const controller = new AbortController();
     const signal = AbortSignal.any([ controller.signal, AbortSignal.timeout(25 * 60_000) ]);
@@ -328,8 +324,7 @@ export class MeditationCommands {
     const run = async () => {
       let result: string;
       try {
-        const tags = await this.site!.tags(signal);
-        const names = await this.suggestions.suggest(await this.download(file, 'audio', signal), tags, signal);
+        const names = await this.workflows.suggest(await this.download(file, 'audio', signal), signal);
         result = 'Etiquetas sugeridas para revisão\n' + names.join('\n');
       } catch (error) {
         result = error instanceof MeditationError ? error.message : 'Não consegui sugerir etiquetas.';

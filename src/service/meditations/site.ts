@@ -16,6 +16,10 @@ interface Creation {
   audio: Blob;
 }
 
+class AuthorizationFailure {
+  constructor(readonly error: unknown) {}
+}
+
 function formDate(value: string) {
   return parseDate(value) ?? parseDate(displayDate(value));
 }
@@ -85,6 +89,7 @@ export class MeditationSite {
         await session.close();
       }
     } catch (error) {
+      if (error instanceof AuthorizationFailure) throw error.error;
       if (error instanceof MeditationError) throw error;
       throw new MeditationError('unavailable');
     }
@@ -153,14 +158,14 @@ export class MeditationSite {
     return this.operation(async session => (await this.lookup(session, day)).record);
   }
 
-  audio(day: string) {
+  audio(day: string, signal?: AbortSignal) {
     return this.operation(async session => {
       const { record, audio } = await this.lookup(session, day);
       const src = audio ?? await session.html(podcastPath + '/' + record.id, detailAudio);
       const result = await session.request(src, 50 * 1024 * 1024);
       if (result.status !== 200 || !result.bytes.length) throw new MeditationError('audio');
       return { title: record.title, bytes: result.bytes };
-    });
+    }, signal);
   }
 
   tags(signal?: AbortSignal): Promise<Choice[]> {
@@ -188,7 +193,11 @@ export class MeditationSite {
 
   private async submit(session: Session, path: string, body: FormData, authorize: () => Promise<void>) {
     body.set('ea[newForm][btn]', 'saveAndReturn');
-    await authorize();
+    try {
+      await authorize();
+    } catch (error) {
+      throw new AuthorizationFailure(error);
+    }
     try {
       await session.html(path, (doc, url, status) => {
         const validation = Array.from(doc.querySelectorAll('.invalid-feedback, .form-error-message, .alert-danger, .form-errors, .help-block.error')).map(el => el.textContent).join(' ');
@@ -214,7 +223,10 @@ export class MeditationSite {
 
   replaceImage(record: Meditation, image: Blob, authorize: () => Promise<void>) {
     return this.operation(async session => {
-      const path = podcastPath + '/' + record.id + '/edit';
+      const { record: current } = await this.lookup(session, record.date);
+      if (current.id !== record.id || current.title !== record.title || current.author !== record.author)
+        throw new MeditationError('changed');
+      const path = podcastPath + '/' + current.id + '/edit';
       const body = await this.readForm(session, path, form => {
         const values = formValues(form);
         if (formDate(String(values.get(fields.date))) !== record.date ||
@@ -226,7 +238,7 @@ export class MeditationSite {
     });
   }
 
-  create(input: Creation, authorize: () => Promise<void>) {
+  create(input: Creation, authorize: () => Promise<void>, signal?: AbortSignal) {
     return this.operation(async session => {
       const body = await this.readForm(session, newPath, form => {
         const authors = options(form, fields.author, session);
@@ -248,6 +260,6 @@ export class MeditationSite {
         return values;
       });
       await this.submit(session, newPath, body, authorize);
-    });
+    }, signal);
   }
 }

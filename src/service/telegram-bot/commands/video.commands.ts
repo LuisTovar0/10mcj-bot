@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tempFolder } from "../../../config/constants";
 import type { MediaReservation } from "../../../persistence/repos/interfaces/i-media-quota.repo";
+import { acquireVideoRenderer, type VideoRender, videoTimeoutMs } from "../../mini-app-media/video-render";
 import type IVideoService from "../../interfaces/i-video.service";
 import { VideoInputError } from "../../interfaces/i-video.service";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../bot-menu";
@@ -76,12 +77,15 @@ export class VideoCommands {
     if (this.active) return menu.prompt(chatId, convo, this.active.convo === convo
         ? 'O teu vídeo está a ser criado. Podes usar /cancel.' : `Está a ser criado outro vídeo. ${ retry }`);
 
+    const render = acquireVideoRenderer(this.renderer);
+    if (!render) return menu.prompt(chatId, convo, `Está a ser criado outro vídeo. ${ retry }`);
     const controller = new AbortController();
     this.active = { convo, chatId, controller };
     let reservation: MediaReservation | undefined;
     try {
       const slot = await this.quota.reserve(sender.id, 'video');
       if (slot.status === 'denied') {
+        render.release();
         this.active = undefined;
         await menu.prompt(chatId, convo, `${ slot.notice } Usa /pt_video para tentar novamente com este rascunho.`);
         return;
@@ -90,24 +94,25 @@ export class VideoCommands {
       await this.lists.ensureEditor(msg, true);
       await menu.prompt(chatId, convo, 'Estou a criar o vídeo. Podes cancelar com /cancel antes do envio.');
     } catch (error) {
+      render.release();
       if (this.active?.controller === controller) this.active = undefined;
       if (reservation) await this.quota.release(reservation);
       throw error;
     }
     // Return to Botgram immediately. Only delivery and draft updates re-enter the per-chat queue.
-    void this.run(msg, menu, convo, audio, photo, reservation, controller.signal).catch(() => {
+    void this.run(msg, menu, convo, audio, photo, reservation, controller.signal, render).catch(() => {
       console.error('Could not finish the Telegram video job.');
     });
   }
 
   private async run(msg: PrivateChatUpdate, menu: BotMenu, convo: VideoConvo, audio: string, photo: string,
-                    reservation: MediaReservation, cancelled: AbortSignal) {
+                    reservation: MediaReservation, cancelled: AbortSignal, render: VideoRender) {
     const chatId = msg.chat.id;
-    const timeout = AbortSignal.timeout(20 * 60_000);
+    const timeout = AbortSignal.timeout(videoTimeoutMs);
     const signal = AbortSignal.any([ cancelled, timeout ]);
     try {
       try {
-        await this.renderAndDeliver(msg, menu, convo, audio, photo, reservation, signal);
+        await this.renderAndDeliver(msg, menu, convo, audio, photo, reservation, signal, render);
       } finally {
         await this.quota.release(reservation);
       }
@@ -124,12 +129,13 @@ export class VideoCommands {
         await menu.prompt(chatId, convo, message);
       });
     } finally {
+      render.release();
       if (this.active?.controller.signal === cancelled) this.active = undefined;
     }
   }
 
   private async renderAndDeliver(msg: PrivateChatUpdate, menu: BotMenu, convo: VideoConvo, audio: string, photo: string,
-                                 reservation: MediaReservation, signal: AbortSignal) {
+                                 reservation: MediaReservation, signal: AbortSignal, render: VideoRender) {
     const chatId = msg.chat.id;
     const dir = await mkdtemp(join(tempFolder, 'video-'));
     try {
@@ -138,7 +144,7 @@ export class VideoCommands {
       const output = join(dir, 'meditacao.mp4');
       await downloadVideoInput(this.api, 'audio', audio, audioPath, signal);
       await downloadVideoInput(this.api, 'photo', photo, photoPath, signal);
-      const seconds = await this.renderer.createVideo(audioPath, photoPath, output, signal);
+      const seconds = await render.render(audioPath, photoPath, output, signal);
       const form = await videoUpload(chatId, output, seconds);
       await this.inChat(chatId, async () => {
         if (convo !== await this.convos.wholeConvo(chatId)) return;

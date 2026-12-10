@@ -5,13 +5,9 @@ import { type VideoInput, VideoInputError } from "../../interfaces/i-video.servi
 import type IBotUtilsService from "../interfaces/i-bot-utils.service";
 
 const maxDownload = 20 * 1024 * 1024;
-const maxVideoUpload = 50 * 1024 * 1024;
 
 export async function videoUpload(chatId: number, output: string, seconds: number) {
   const file = await openAsBlob(output, { type: 'video/mp4' });
-  if (file.size > maxVideoUpload) {
-    throw new VideoInputError('audio', 'O vídeo excede 50 MB. Envia um áudio mais curto para criar outro vídeo.');
-  }
   const form = new FormData();
   form.set('chat_id', String(chatId));
   form.set('width', '1280');

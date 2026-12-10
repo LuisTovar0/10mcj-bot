@@ -2,6 +2,7 @@ import { createReadStream, openAsBlob } from "node:fs";
 import { Inject, Service } from "typedi";
 import config from "../../../config";
 import { tempFolder } from "../../../config/constants";
+import { prepareAudio, sendPreparedAudio } from '../../meditation-workflows/audio';
 import IBotUtilsService from "../interfaces/i-bot-utils.service";
 import IConvoMemoryService, { ConvoError } from "../interfaces/i-convo-memory.service";
 import IListsService from "../interfaces/i-lists.service";
@@ -11,8 +12,6 @@ import { type BotMenu, type RegisterMenuAction, startWorkflow } from "../bot-men
 import * as textFormatting from "../text-formatting.service";
 import { Bot, ReplyQueue } from "../types/botgram";
 import { InputFile, Message, messageAudio, messageText } from "../types/model";
-
-const mp3Duration: (path: string) => Promise<number> = require('mp3-duration');
 
 @Service()
 export default class PtService implements IPtService {
@@ -85,28 +84,19 @@ export default class PtService implements IPtService {
     const badTitle = texts.descr1.trim();
     const title = badTitle.substring(badTitle.indexOf(` `) + 1, badTitle.length);
     const path = `${ tempFolder }/${ chatId }`;
-    const duration = await mp3Duration(path).catch(() => {
-      throw new BotError(`Couldn't retrieve the audio duration.`);
-    });
+    const metadata = await prepareAudio(path, texts, title);
 
     switch (await this.convoService.getCommand(chatId)) {
       case 'pt_testar':
         await reply.audio(createReadStream(path) as unknown as InputFile,
-            Math.trunc(duration), texts.date, title, texts.telegram, 'Markdown').then();
+            metadata.duration, metadata.performer, metadata.title, metadata.caption, 'Markdown').then();
         break;
       case 'pt_enviar': {
         if (!this.channel) throw new BotError('Variável CHANNEL devia estar definida.');
 
-        await this.listsService.ensureEditor(msg, true);
-        const form = new FormData();
-        form.set('audio', await openAsBlob(path, { type: 'application/octet-stream' }), String(chatId));
-        form.set('chat_id', `@${ this.channel }`);
-        form.set('caption', texts.telegram);
-        form.set('parse_mode', 'Markdown');
-        form.set('duration', String(Math.trunc(duration)));
-        form.set('title', title);
-        form.set('performer', texts.date);
-        await this.botUtils.apiMethod('sendAudio', form);
+        const audio = await openAsBlob(path, { type: 'application/octet-stream' });
+        await sendPreparedAudio(this.botUtils, this.channel, audio, metadata,
+            () => this.listsService.ensureEditor(msg, true), undefined, String(chatId));
         break;
       }
     }
