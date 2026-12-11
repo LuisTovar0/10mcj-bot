@@ -212,6 +212,23 @@ describe("[Unit] HTTP server", () => {
         'Preparar textos', 'Preparar áudio', 'Resultados',
       ]);
       assert.equal(memberPage.url(), appUrl + '/audio' + memberLaunch);
+      const themedColors = await memberMenu.getByRole("button", { name: "Preparar textos" }).evaluate(button => {
+        const root = document.documentElement;
+        root.style.setProperty("--tg-color-scheme", "dark");
+        root.style.setProperty("--tg-theme-bg-color", "#232838");
+        root.style.setProperty("--tg-theme-text-color", "#f0eaf7");
+        root.style.setProperty("--tg-theme-link-color", "#b9a2ff");
+        const styles = getComputedStyle(root);
+        return {
+          scheme: styles.colorScheme,
+          background: styles.backgroundColor,
+          text: styles.color,
+          button: getComputedStyle(button).color,
+        };
+      });
+      assert.deepEqual(themedColors, {
+        scheme: "dark", background: "rgb(35, 40, 56)", text: "rgb(240, 234, 247)", button: "rgb(185, 162, 255)",
+      });
       await memberPage.close();
 
       const launch = signedLaunch();

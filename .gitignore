@@ -1,6 +1,7 @@
 node_modules
 .idea
 *.env
+.tmp*
 *.mp3
 build/
 build-test/

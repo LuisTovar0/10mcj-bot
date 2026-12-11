@@ -1,23 +1,52 @@
 @use "@angular/material" as mat;
+@use "sass:map";
+
+$material-palettes: (primary: mat.$green-palette, tertiary: mat.$cyan-palette);
+$light-theme: mat.define-theme((color: $material-palettes));
+$dark-theme: mat.define-theme((color: map.set($material-palettes, theme-type, dark)));
+
+@function material-color($role) {
+  @return light-dark(mat.get-theme-color($light-theme, $role), mat.get-theme-color($dark-theme, $role));
+}
 
 html {
+  // Telegram's SDK restores the session palette and updates these variables when the theme changes.
+  --telegram-accent: var(--tg-theme-accent-text-color, var(--tg-theme-link-color, var(--tg-theme-button-color)));
+  --telegram-accent-container: color-mix(in srgb, var(--tg-theme-button-color) 18%, var(--mat-sys-surface));
+
   @include mat.theme((
-      color: (primary: mat.$green-palette, tertiary: mat.$cyan-palette),
+      color: $material-palettes,
       typography: Roboto,
       density: 0,
   ));
   @include mat.theme-overrides((
-      primary: light-dark(#255b48, #94d3b6),
-      on-primary: light-dark(#ffffff, #073829),
-      primary-container: light-dark(#c2ead8, #214f40),
-      on-primary-container: light-dark(#0a3527, #c2ead8),
+      surface: var(--tg-theme-bg-color, material-color(surface)),
+      surface-container: var(--tg-theme-secondary-bg-color, material-color(surface-container)),
+      on-surface: var(--tg-theme-text-color, material-color(on-surface)),
+      on-surface-variant: var(--tg-theme-hint-color, material-color(on-surface-variant)),
+      outline: var(--tg-theme-hint-color, material-color(outline)),
+      outline-variant: var(--tg-theme-section-separator-color, material-color(outline-variant)),
+      primary: var(--telegram-accent, light-dark(#255b48, #94d3b6)),
+      on-primary: var(--tg-theme-button-text-color, light-dark(#ffffff, #073829)),
+      primary-container: var(--telegram-accent-container, light-dark(#c2ead8, #214f40)),
+      on-primary-container: var(--tg-theme-text-color, light-dark(#0a3527, #c2ead8)),
+      secondary-container: var(--telegram-accent-container, material-color(secondary-container)),
+      on-secondary-container: var(--tg-theme-text-color, material-color(on-secondary-container)),
       inverse-primary: light-dark(#94d3b6, #255b48),
-      surface-tint: light-dark(#255b48, #94d3b6),
+      surface-tint: var(--mat-sys-primary),
+      error: var(--tg-theme-destructive-text-color, material-color(error)),
   ));
   @include mat.button-overrides((
+      filled-container-color: var(--tg-theme-button-color, var(--mat-sys-primary)),
       filled-container-height: 48px,
       outlined-container-height: 48px,
       text-container-height: 48px,
+  ));
+  @include mat.card-overrides((
+      outlined-container-color: var(--tg-theme-section-bg-color, var(--mat-sys-surface)),
+  ));
+  @include mat.toolbar-overrides((
+      container-background-color: var(--tg-theme-header-bg-color, var(--mat-sys-surface)),
   ));
 
   color-scheme: var(--tg-color-scheme, light dark);
@@ -74,7 +103,7 @@ mat-toolbar.brand {
 }
 
 a {
-  color: var(--mat-sys-primary);
+  color: var(--tg-theme-link-color, var(--mat-sys-primary));
   text-underline-offset: .15em;
 }
 
