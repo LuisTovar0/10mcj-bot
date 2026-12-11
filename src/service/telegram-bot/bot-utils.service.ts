@@ -5,11 +5,17 @@ import config, { loadEnvVar } from "../../config";
 import { tempFolder } from "../../config/constants";
 import IBotUtilsService from "./interfaces/i-bot-utils.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
-import { TelegramRejection } from "./telegram-rejection";
+import { TelegramChatUnavailable, TelegramRejection } from "./telegram-rejection";
 import { parseTelegramUserId } from "./telegram-user-id";
 import { Bot, ReplyQueue } from "./types/botgram";
 
 import { FileLike } from "./types/model";
+
+const unavailableChatDescriptions = new Set([
+  "Bad Request: chat not found",
+  "Forbidden: bot was blocked by the user",
+  "Forbidden: bot can't initiate conversation with a user",
+]);
 
 @Service()
 export default class BotUtilsService implements IBotUtilsService {
@@ -41,10 +47,15 @@ export default class BotUtilsService implements IBotUtilsService {
       // Fetch errors can include the token in the URL.
       throw new Error(`Telegram ${ method } request failed.`);
     });
-    const result = await response.json().catch(() => undefined) as { ok?: boolean; result?: unknown } | undefined;
+    const result = await response.json().catch(() => undefined) as {
+      ok?: boolean; result?: unknown; description?: unknown;
+    } | undefined;
     const httpFailure = `Telegram ${ method } failed with HTTP ${ response.status }.`;
     if (result?.ok === false) {
-      throw new TelegramRejection(response.ok ? `Telegram ${ method } was rejected.` : httpFailure);
+      const message = response.ok ? `Telegram ${ method } was rejected.` : httpFailure;
+      const chatUnavailable = typeof result.description === "string" && unavailableChatDescriptions.has(result.description);
+      if (chatUnavailable) throw new TelegramChatUnavailable(message);
+      throw new TelegramRejection(message);
     }
     if (!response.ok) throw new Error(httpFailure);
     if (result?.ok !== true) throw new Error(`Telegram ${ method } returned an invalid response.`);
@@ -52,8 +63,14 @@ export default class BotUtilsService implements IBotUtilsService {
     return result.result;
   }
 
-  async sendMessage(chatId: number, message: string) {
-    await this.apiMethod('sendMessage', { chat_id: chatId, text: message });
+  async sendMessage(chatId: number, message: string, signal?: AbortSignal) {
+    await this.apiMethod('sendMessage', { chat_id: chatId, text: message }, signal);
+  }
+
+  notifyAdmin(message: string): void {
+    void this.sendMessage(this.adminChatId, message, AbortSignal.timeout(10_000)).catch(error => {
+      console.warn('[telegram] Could not notify ADMIN_CHAT_ID.', error.message);
+    });
   }
 
   loadFile(bot: Bot, file: FileLike): Promise<Buffer> {

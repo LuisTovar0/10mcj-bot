@@ -12,7 +12,7 @@ import { MiniAppJobs } from "./service/telegram-mini-app/jobs";
 import { maxUploadBytes } from "./service/telegram-mini-app/input";
 import IBotUtilsService from "./service/telegram-bot/interfaces/i-bot-utils.service";
 import type IListsService from "./service/telegram-bot/interfaces/i-lists.service";
-import { handleMiniAppApi, type MiniAppServices } from "./service/telegram-mini-app/api";
+import { createMiniAppRoutes, type MiniAppServices } from "./service/telegram-mini-app/api";
 import { serveMiniApp } from "./service/telegram-mini-app/static-site";
 
 const htmlHeaders = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -67,10 +67,9 @@ export default (miniApp?: MiniAppServices) => {
     port: Number(process.env.PORT || 15000),
     hostname: '::',
     maxRequestBodySize: maxUploadBytes,
+    routes: createMiniAppRoutes(services),
     async fetch(request) {
       const path = new URL(request.url).pathname.replace(/\/$/, '');
-      if (path === '/mini-app/api' || path.startsWith('/mini-app/api/'))
-        return handleMiniAppApi(request, services);
       if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response('Not found', { status: 404 });
 
@@ -105,5 +104,5 @@ export default (miniApp?: MiniAppServices) => {
   });
 
   Container.set('server', server);
-  void botUtils.sendMessage(botUtils.adminChatId, 'Site is up in ' + config.runningEnv);
+  botUtils.notifyAdmin('Site is up in ' + config.runningEnv);
 }

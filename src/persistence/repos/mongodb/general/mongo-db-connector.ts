@@ -29,21 +29,20 @@ export default class MongoDbConnector implements IDbConnector {
   async connectMongo(noLog?: boolean): Promise<void> {
     try {
       await mongoose.connect(this.databaseUrl);
-      if (!noLog) {
-        console.log(`[DB] \u{1F527} Connected to the MongoDB database`);
-        try {
-          const botUtils = Container.get(config.deps.service.botUtils.name) as IBotUtilsService;
-          await botUtils.sendMessage(botUtils.adminChatId, '\u{1F527} Connected to MongoDB');
-        } catch (e) {
-        }
-      }
-      this.dbConnected = true;
-      this.connecting = false;
     } catch (e) {
       if (!noLog) console.log(`[DB] Could not connect to MongoDB: ${ e.message }\n\tWaiting 5s until next try`);
 
       await new Promise(r => setTimeout(r, 5000));
-      await this.connectMongo();
+      return this.connectMongo();
+    }
+
+    this.dbConnected = true;
+    this.connecting = false;
+    if (!noLog) {
+      console.log(`[DB] \u{1F527} Connected to the MongoDB database`);
+      const botUtilsName = config.deps.service.botUtils.name;
+      if (Container.has(botUtilsName))
+        Container.get<IBotUtilsService>(botUtilsName).notifyAdmin('\u{1F527} Connected to MongoDB');
     }
   }
 

@@ -5,7 +5,7 @@ import { tempFolder } from '../../config/constants';
 import { MeditationError } from '../meditations/meditation';
 import { VideoInputError } from '../interfaces/i-video.service';
 import BotError from '../telegram-bot/bot-error';
-import { TelegramRejection } from '../telegram-bot/telegram-rejection';
+import { TelegramChatUnavailable, TelegramRejection } from '../telegram-bot/telegram-rejection';
 import type { MiniAppJob, MiniAppJobKind } from './contracts';
 import { MiniAppError } from './mini-app-error';
 import { AudioDeliveryUncertain, type prepareAudio } from '../meditation-workflows/audio';
@@ -26,6 +26,7 @@ interface Entry {
   dir: string;
   controller: AbortController;
   output?: Omit<JobOutput, 'deliver'>;
+  retryDelivery?: JobOutput['deliver'];
 }
 
 export function publicError(error: unknown) {
@@ -42,12 +43,12 @@ export class MiniAppJobs {
               private readonly cacheBytes = 512 * 1024 * 1024) {}
 
   private expire(entry: Entry) {
-    if (!this.entries.delete(entry.view.id)) return;
+    if (entry.view.delivery === 'pending' || !this.entries.delete(entry.view.id)) return;
     void rm(entry.dir, { recursive: true, force: true }).catch(() => console.warn('Mini App result cleanup failed.'));
   }
 
   private live(entry: Entry) {
-    if (!entry.view.expiresAt || entry.view.expiresAt > this.now()) return true;
+    if (entry.view.delivery === 'pending' || !entry.view.expiresAt || entry.view.expiresAt > this.now()) return true;
     this.expire(entry);
     return false;
   }
@@ -110,15 +111,7 @@ export class MiniAppJobs {
       view.tags = output.tags;
       view.caption = output.caption;
       if (output.file) view.artifact = { name: output.file.name, type: output.file.type };
-      if (deliver) {
-        view.delivery = 'pending';
-        try {
-          await deliver();
-          view.delivery = 'sent';
-        } catch (error) {
-          view.delivery = error instanceof TelegramRejection || error instanceof MiniAppError ? 'failed' : 'uncertain';
-        }
-      }
+      if (deliver) await this.deliver(entry, deliver);
     } catch (error) {
       if (controller.signal.aborted) view.state = 'cancelled';
       else if ((error instanceof MeditationError && error.kind === 'uncertain') ||
@@ -138,6 +131,35 @@ export class MiniAppJobs {
       view.expiresAt = this.now() + this.retention;
       setTimeout(() => this.expire(entry), this.retention).unref();
     }
+  }
+
+  private async deliver(entry: Entry, send: NonNullable<JobOutput['deliver']>) {
+    const { view } = entry;
+    view.delivery = 'pending';
+    entry.retryDelivery = undefined;
+    try {
+      await send();
+      view.delivery = 'sent';
+    } catch (error) {
+      if (view.kind === 'video' && error instanceof TelegramChatUnavailable) {
+        view.delivery = 'chat-unavailable';
+        entry.retryDelivery = send;
+      } else {
+        view.delivery = error instanceof TelegramRejection || error instanceof MiniAppError ? 'failed' : 'uncertain';
+      }
+    } finally {
+      // Keep the file until an upload that started before expiry has finished.
+      this.live(entry);
+    }
+  }
+
+  retryDelivery(owner: number, id: string) {
+    const entry = this.find(owner, id);
+    const { view, retryDelivery } = entry;
+    if (view.kind !== 'video' || (!retryDelivery && view.delivery !== 'pending' && view.delivery !== 'sent'))
+      throw new MiniAppError(409, 'Não é possível repetir este envio.');
+    if (retryDelivery) void this.deliver(entry, retryDelivery);
+    return view;
   }
 
   cancel(owner: number, id: string) {

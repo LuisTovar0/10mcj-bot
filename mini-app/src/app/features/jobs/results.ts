@@ -7,6 +7,7 @@ import type { MiniAppJob, MiniAppJobKind } from "@mini-app/contracts";
 
 import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
+import { TelegramWebApp } from "../../core/telegram-web-app";
 
 const names: Record<MiniAppJobKind, string> = {
   "audio/preview": "Pré-visualização do áudio", publish: "Publicação no canal", video: "Vídeo", cover: "Capa com IA",
@@ -23,6 +24,7 @@ export class JobResult {
   readonly item = input.required<MiniAppJob>();
   readonly channel = input<string>();
   private readonly api = inject(MiniAppApi);
+  private readonly telegram = inject(TelegramWebApp);
   private readonly destroy = inject(DestroyRef);
   protected readonly jobs = inject(MiniAppJobs);
   protected readonly expired = this.api.expired;
@@ -35,6 +37,7 @@ export class JobResult {
     pending: "A enviar a cópia para a conversa privada…", sent: "Cópia enviada para a conversa privada.",
     failed: "O envio para a conversa privada falhou.",
     uncertain: "Não foi possível confirmar o envio para a conversa privada.",
+    "chat-unavailable": "Para receber o vídeo, permite que o bot te envie mensagens ou inicia a conversa com o bot.",
   };
   protected readonly busy = signal(false);
   protected readonly error = signal("");
@@ -47,7 +50,7 @@ export class JobResult {
     this.destroy.onDestroy(() => { if (this.url()) URL.revokeObjectURL(this.url()); });
   }
 
-  protected async perform(action: "open" | "cancel" | "publish"): Promise<void> {
+  protected async perform(action: "open" | "cancel" | "publish" | "retry-delivery"): Promise<void> {
     if (this.busy() || this.expired()) return;
     this.busy.set(true);
     this.error.set("");
@@ -58,6 +61,9 @@ export class JobResult {
         if (!this.destroy.destroyed) this.url.set(URL.createObjectURL(blob));
       } else if (action === "cancel") {
         await this.jobs.cancel(item);
+      } else if (action === "retry-delivery") {
+        const granted = await this.telegram.requestWriteAccess();
+        if (granted !== false) await this.jobs.retryDelivery(item);
       } else {
         await this.jobs.submit("publish", { previewId: item.id });
         this.confirm.set(false);

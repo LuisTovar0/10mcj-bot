@@ -21,6 +21,7 @@ import { VideoInputError } from "../../../../src/service/interfaces/i-video.serv
 import { mediaDirectory, TagSuggestions } from "../../../../src/service/meditations/media";
 import { MeditationSite } from "../../../../src/service/meditations/site";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
+import { TelegramChatUnavailable } from "../../../../src/service/telegram-bot/telegram-rejection";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
 import { getFullInfo, theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
 import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
@@ -130,6 +131,7 @@ describe("Telegram permissions through Botgram", () => {
   let updateId: number;
   let activity: { id: number, username?: string }[];
   let notifications: string[];
+  let adminDeliveryFails: boolean;
   let downloadedFiles: string[];
   let telegramMethods: string[];
   let telegramUploads: Awaited<ReturnType<Request["formData"]>>[];
@@ -251,7 +253,11 @@ describe("Telegram permissions through Botgram", () => {
     Container.set(config.deps.service.convoMemory.name, memory);
 
     const botUtils = new BotUtilsService();
-    botUtils.sendMessage = async (_, message) => { notifications.push(message); };
+    adminDeliveryFails = false;
+    botUtils.sendMessage = async (chatId, message) => {
+      notifications.push(message);
+      if (adminDeliveryFails && chatId === adminId) throw new Error('Bad Request: chat not found');
+    };
     const requests = {
       async addInRequest(user: typeof activity[number]) {
         activity.push(user);
@@ -456,6 +462,20 @@ describe("Telegram permissions through Botgram", () => {
   async function videoCleaned() {
     return videoOutput !== undefined && !(await stat(dirname(videoOutput)).catch(() => undefined));
   }
+
+  it('completes bot startup when Telegram rejects the admin notification', async () => {
+    const prototype: TestBot = botgram.prototype;
+    const autodetect = prototype.autodetect;
+    prototype.autodetect = function (this: TestBot) { this.stop(); };
+    adminDeliveryFails = true;
+    try {
+      await botService.run();
+      assert.deepEqual(notifications, [ 'Bot is running in production' ]);
+    } finally {
+      await setImmediate();
+      prototype.autodetect = autodetect;
+    }
+  });
 
   it('sets the default Telegram Mini App button only when an HTTPS URL is configured', async () => {
     const { configureMiniAppButton } = require('../../../../src/service/telegram-bot/bot.service') as
@@ -839,6 +859,18 @@ describe("Telegram permissions through Botgram", () => {
       assert.equal(await memory.getCommand(adminId), 'pt_video');
       assert.equal(telegramUploads[0].get('chat_id'), String(editorId));
     });
+  });
+
+  it('recognizes when Telegram cannot deliver to the private chat', async () => {
+    const telegram = new BotUtilsService();
+    for (const [status, description] of [
+      [400, "Bad Request: chat not found"],
+      [403, "Forbidden: bot was blocked by the user"],
+      [403, "Forbidden: bot can't initiate conversation with a user"],
+    ] as const) {
+      mockFetch(async () => Response.json({ ok: false, description }, { status }));
+      await assert.rejects(telegram.apiMethod("sendVideo", new FormData()), TelegramChatUnavailable);
+    }
   });
 
   it('releases web render capacity and its quota when cancelled, even if the encoder has produced an output', async () => {
@@ -1673,8 +1705,9 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(replies.at(-1)!, /blacklisted/);
   });
 
-  it("admits the admin and approved senders in development", async () => {
+  it("preserves development admission when Telegram rejects admin notifications", async () => {
     config.runningEnv = "development";
+    adminDeliveryFails = true;
     await whitelist.add(editorId);
     await send(visitorId, "/start");
     await send(adminId, "/start");

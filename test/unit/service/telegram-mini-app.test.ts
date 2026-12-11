@@ -1,23 +1,36 @@
+import { serve, type Server } from 'bun';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { handleMiniAppApi } from '../../../src/service/telegram-mini-app/api';
+import { createMiniAppRoutes } from '../../../src/service/telegram-mini-app/api';
 import type { MiniAppJob } from '../../../src/service/telegram-mini-app/contracts';
+import { maxUploadBytes } from '../../../src/service/telegram-mini-app/input';
 import { MiniAppJobs } from '../../../src/service/telegram-mini-app/jobs';
 import { MeditationError } from '../../../src/service/meditations/meditation';
-import { TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
+import { TelegramChatUnavailable, TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
 import { launchData, miniAppFixture, testEditor, testRecord } from '../../support/mini-app';
 
 describe('[Unit] Mini App workflow API', () => {
   let root: string;
   let fixture: ReturnType<typeof miniAppFixture>;
+  let server: Server<undefined>;
   const fields = { url: 'https://youtu.be/example', title: 'Bom dia', subtitle: 'Descrição' };
   const paste = fields.url + '\n\n*Bom dia*\n_Descrição_';
 
-  beforeEach(async () => { root = await mkdtemp('.mini-app-api-test-'); fixture = miniAppFixture(root); });
-  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    root = await mkdtemp('.mini-app-api-test-');
+    fixture = miniAppFixture(root);
+    server = serve({
+      hostname: '127.0.0.1', port: 0, maxRequestBodySize: maxUploadBytes,
+      routes: createMiniAppRoutes(fixture.services),
+    });
+  });
+  afterEach(async () => {
+    await server?.stop(true);
+    await rm(root, { recursive: true, force: true });
+  });
 
   function request(path: string, data?: object, options: { id?: number; auth?: string; key?: string; method?: string } = {}) {
     const headers = new Headers({ authorization: options.auth ?? 'tma ' + launchData(options.id),
@@ -25,8 +38,7 @@ describe('[Unit] Mini App workflow API', () => {
     let body;
     if (data instanceof FormData) body = data;
     else if (data) { headers.set('content-type', 'application/json'); body = JSON.stringify(data); }
-    return handleMiniAppApi(new Request('https://test.invalid/mini-app/api/' + path,
-        { method: options.method ?? 'POST', headers, body }), fixture.services);
+    return fetch(new URL('/mini-app/api/' + path, server.url), { method: options.method ?? 'POST', headers, body });
   }
   async function job(id: string) {
     for (let i = 0; i < 200; i++) {
@@ -60,6 +72,29 @@ describe('[Unit] Mini App workflow API', () => {
     for (const path of ['session', 'share', 'format', 'audio/preview', 'video', 'cover', 'publish', 'meditations/audio'])
       assert.equal((await request(path)).status, 403);
     assert.equal((await request('jobs/missing/result', undefined, { method: 'GET' })).status, 403);
+  });
+
+  it('distinguishes unsupported methods from unknown paths before authenticating', async () => {
+    for (const [ method, path, allow ] of [
+      [ 'GET', 'session', 'POST' ],
+      [ 'OPTIONS', 'cover/defaults/', 'GET' ],
+      [ 'HEAD', 'jobs/id-with_parts', 'GET' ],
+      [ 'POST', 'jobs/id-with_parts/result/?query=%20', 'GET' ],
+      [ 'GET', 'jobs/id-with_parts/cancel', 'POST' ],
+      [ 'GET', 'jobs/id-with_parts/retry-delivery', 'POST' ],
+    ]) {
+      const response = await request(path, undefined, { method, auth: '' });
+      assert.equal(response.status, 405, method + ' ' + path);
+      assert.equal(response.headers.get('allow'), allow, path);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    }
+
+    for (const path of [ '', 'unknown', 'session//', 'jobs/id/result/extra', 'jobs/%69d', 'jobs/a.b/cancel' ]) {
+      const response = await request(path, undefined, { method: 'GET', auth: '' });
+      assert.equal(response.status, 404, path);
+      assert.deepEqual(await response.json(), { error: 'Pedido desconhecido.' }, path);
+    }
+    assert.equal((await request('session/?source=test')).status, 200);
   });
 
   it('matches pasted and structured previews, shares only the reviewed text, and bounds inputs', async () => {
@@ -110,6 +145,66 @@ describe('[Unit] Mini App workflow API', () => {
     assert.equal(entry.view.state, 'failed');
     assert.equal(entry.view.artifact, undefined);
     assert.equal(fixture.sends.length, 0);
+  });
+
+  it('retries the private copy of the same video once even when requests arrive together', async () => {
+    let attempts = 0;
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    const send = fixture.services.telegram.apiMethod;
+    fixture.services.telegram.apiMethod = async (...args) => {
+      if (++attempts === 1) throw new TelegramChatUnavailable();
+      await waiting;
+      await send(...args);
+    };
+    const form = new FormData();
+    form.set('audio', new Blob(['audio']), 'meditacao.mp3');
+    form.set('photo', new Blob(['photo']), 'foto.jpg');
+    const { id } = await (await request('video', form)).json();
+    const ready = await job(id);
+    assert.equal(ready.state, 'ready');
+    assert.equal(ready.delivery, 'chat-unavailable');
+    const file = await request('jobs/' + id + '/result', undefined, { method: 'GET' });
+    assert.equal(file.headers.get('content-type'), 'video/mp4');
+    const video = await file.arrayBuffer();
+    assert.ok(video.byteLength > 0);
+
+    const retry = 'jobs/' + id + '/retry-delivery';
+    assert.equal((await request(retry, undefined, { id: 17 })).status, 404);
+    const canEdit = fixture.services.lists.canEditUser;
+    fixture.services.lists.canEditUser = async () => false;
+    assert.equal((await request(retry)).status, 403);
+    fixture.services.lists.canEditUser = canEdit;
+    try {
+      const retries = await Promise.all([request(retry), request(retry)]);
+      for (const response of retries) assert.equal((await response.json()).delivery, 'pending');
+    } finally {
+      resume();
+    }
+    assert.equal((await job(id)).delivery, 'sent');
+    assert.equal((await (await request(retry)).json()).delivery, 'sent');
+    assert.equal(attempts, 2);
+    assert.equal(fixture.services.jobs.list(testEditor).length, 1);
+    assert.equal(fixture.sends[0].method, 'sendVideo');
+    assert.equal(fixture.sends[0].form.get('chat_id'), String(testEditor));
+    const sent = (await new Response(fixture.sends[0].form).formData()).get('video') as File;
+    assert.equal(sent.name, 'meditacao.mp4');
+    assert.deepEqual(await sent.arrayBuffer(), video);
+  });
+
+  it('does not retry a video after Telegram loses the delivery response', async () => {
+    let attempts = 0;
+    fixture.services.telegram.apiMethod = async () => {
+      attempts++;
+      throw new Error('Telegram sendVideo request failed.');
+    };
+    const form = new FormData();
+    form.set('audio', new Blob(['audio']), 'meditacao.mp3');
+    form.set('photo', new Blob(['photo']), 'foto.jpg');
+    const { id } = await (await request('video', form)).json();
+    assert.equal((await job(id)).delivery, 'uncertain');
+    assert.equal((await request('jobs/' + id + '/retry-delivery')).status, 409);
+    assert.equal(attempts, 1);
   });
 
   it('reports an uncertain external write without dispatching a repeated confirmation', async () => {

@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { videoUpload } from '../../src/service/telegram-bot/commands/video-files';
 import type { MiniAppServices } from '../../src/service/telegram-mini-app/api';
 import { MiniAppJobs } from '../../src/service/telegram-mini-app/jobs';
 
@@ -57,7 +58,15 @@ export function miniAppFixture(root: string) {
       createVideo: async (owner, _, dir, __, check) => {
         const path = join(dir, 'meditacao.mp4');
         await Bun.write(path, Bun.file('files/animation.mp4'));
-        return { path, name: 'meditacao.mp4', type: 'video/mp4', deliver: async () => { await check(); writes.push('video:' + owner); } };
+        return {
+          path, name: 'meditacao.mp4', type: 'video/mp4',
+          deliver: async () => {
+            const form = await videoUpload(owner, path, 12);
+            await check();
+            await services.telegram.apiMethod('sendVideo', form);
+            writes.push('video:' + owner);
+          },
+        };
       },
     },
   };

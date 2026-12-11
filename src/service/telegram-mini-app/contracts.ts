@@ -17,7 +17,7 @@ export interface MiniAppJob {
   cancellable: boolean;
   createdAt: number;
   expiresAt?: number;
-  delivery?: 'pending' | 'sent' | 'failed' | 'uncertain';
+  delivery?: 'pending' | 'sent' | 'failed' | 'uncertain' | 'chat-unavailable';
   error?: string;
   artifact?: { name: string; type: string };
   caption?: string;

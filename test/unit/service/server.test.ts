@@ -7,16 +7,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { chromium } from "playwright";
 import { Container } from "typedi";
 import type ImageDto from "../../../src/dto/image.dto";
-import { miniAppFixture } from "../../support/mini-app";
+import { TelegramChatUnavailable } from "../../../src/service/telegram-bot/telegram-rejection";
+import { launchData, miniAppFixture } from "../../support/mini-app";
 
 describe("[Unit] HTTP server", () => {
-  const environmentKeys = [ "RUNNING_ENV", "DB_TYPE", "PORT" ];
+  const environmentKeys = [ "RUNNING_ENV", "DB_TYPE", "PORT", "BOT_TOKEN", "ADMIN_CHAT_ID" ];
   const previousEnvironment = new Map(environmentKeys.map(key => [ key, process.env[key] ]));
   const stateDescriptor = Object.getOwnPropertyDescriptor(mongoose.connection, "readyState");
   const registeredTokens: string[] = [];
   let connectionState = 0;
   let httpServer: Server<undefined> | undefined;
   let baseUrl: string;
+  let startupNotification: string;
   const botToken = "test-bot-token";
   const telegramUser = { id: 7000000001, username: "editor" };
   let fixture: ReturnType<typeof miniAppFixture>;
@@ -30,6 +32,8 @@ describe("[Unit] HTTP server", () => {
     process.env.RUNNING_ENV = "test";
     process.env.DB_TYPE = "mongodb";
     process.env.PORT = "0";
+    process.env.BOT_TOKEN = botToken;
+    process.env.ADMIN_CHAT_ID = "123";
     Object.defineProperty(mongoose.connection, "readyState", {
       configurable: true,
       get: () => connectionState,
@@ -40,7 +44,14 @@ describe("[Unit] HTTP server", () => {
       getById: async (id: string) => images.find(image => image.file.id === id) ?? null,
       getAll: async () => images,
     });
-    Container.set(config.deps.service.botUtils.name, { adminChatId: 0, sendMessage: async () => {} });
+    const { default: BotUtilsService } = require("../../../src/service/telegram-bot/bot-utils.service") as
+        typeof import("../../../src/service/telegram-bot/bot-utils.service");
+    const botUtils = new BotUtilsService();
+    botUtils.sendMessage = async (_, message) => {
+      startupNotification = message;
+      throw new Error("Bad Request: chat not found");
+    };
+    Container.set(config.deps.service.botUtils.name, botUtils);
     Container.set(config.deps.service.lists.name, { admission: async () => "allowed" });
     registeredTokens.push(config.deps.service.image.name, config.deps.service.botUtils.name,
         config.deps.service.lists.name, "server");
@@ -127,6 +138,19 @@ describe("[Unit] HTTP server", () => {
     assert.equal(typeof (await response.json()).error, "string");
   });
 
+  it("serves non-editor Mini App sessions when Telegram rejects the startup notification", async () => {
+    assert.match(startupNotification, /^Site is up in /);
+    const response = await fetch(baseUrl + "/mini-app/api/session", {
+      method: "POST",
+      headers: { authorization: "tma " + launchData(telegramUser.id + 1) },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).capabilities, {
+      previewAudio: true, createVideo: false, createCover: false, publishChannel: false,
+      meditations: false, suggestTags: false,
+    });
+  });
+
   it("runs the signed Telegram flow using the compiled Mini App", async function () {
     this.timeout(90_000);
     const appUrl = baseUrl + "/mini-app";
@@ -147,6 +171,12 @@ describe("[Unit] HTTP server", () => {
             ready() {},
             expand() {},
             shareMessage: (id, done) => done(id === "prepared-message"),
+            requestWriteAccess: done => {
+              const { dataset } = document.documentElement;
+              const allowed = dataset.allowMessages === "true";
+              dataset.writeAccess = String(allowed);
+              done(allowed);
+            },
             close: () => { document.documentElement.dataset.closed = "true"; }
           } };
         `,
@@ -273,6 +303,12 @@ describe("[Unit] HTTP server", () => {
       await button('Criar capa').click();
       await openResult('Capa com IA', 'img');
 
+      let videoAttempts = 0;
+      const send = fixture.services.telegram.apiMethod;
+      fixture.services.telegram.apiMethod = async (...args) => {
+        if (args[0] === 'sendVideo' && ++videoAttempts === 1) throw new TelegramChatUnavailable();
+        await send(...args);
+      };
       await switchTool('Criar vídeo');
       await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
       const photo = page.getByLabel('Fotografia');
@@ -290,6 +326,17 @@ describe("[Unit] HTTP server", () => {
       assert.equal(page.url(), appUrl + launch);
       await button('Criar vídeo').click();
       await openResult('Vídeo', 'video');
+      const video = result('Vídeo');
+      const retryVideo = video.getByRole('button', { name: 'Tentar envio novamente' });
+      await retryVideo.click();
+      assert.equal(await page.locator('html').getAttribute('data-write-access'), 'false');
+      assert.equal(videoAttempts, 1);
+      await page.locator('html').evaluate(node => node.setAttribute('data-allow-messages', 'true'));
+      await retryVideo.click();
+      await video.getByText('Cópia enviada para a conversa privada.').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-write-access'), 'true');
+      assert.equal(videoAttempts, 2);
+      assert.equal(fixture.writes.filter(write => write === 'video:' + telegramUser.id).length, 1);
 
       const openMeditationAction = async (name: string) => {
         await back.click();

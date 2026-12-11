@@ -22,7 +22,13 @@
                 }</ul>
             }
             @if (job.delivery; as delivery) {
-                <p class="hint">{{ deliveries[delivery] }}</p>
+                <p class="hint" role="status">{{ deliveries[delivery] }}</p>
+                @if (delivery === "chat-unavailable") {
+                    <button matButton="outlined" type="button" [disabled]="busy() || expired()"
+                            (click)="perform('retry-delivery')">
+                        Tentar envio novamente
+                    </button>
+                }
             }
             @if (job.artifact; as file) {
                 @if (url(); as src) {

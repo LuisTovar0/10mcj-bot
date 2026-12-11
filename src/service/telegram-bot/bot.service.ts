@@ -62,7 +62,7 @@ export default class BotService implements IBotService {
     } catch (error) {
       console.error('Could not configure the Telegram Mini App menu button.', error.message);
     }
-    await this.botUtils.sendMessage(this.botUtils.adminChatId, 'Bot is running in ' + config.runningEnv);
+    this.botUtils.notifyAdmin('Bot is running in ' + config.runningEnv);
   }
 
   private async workflowActions(update: PrivateChatUpdate) {
@@ -378,7 +378,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
 
         if (config.runningEnv === 'development' && !this.listsService.isAdmin(update)) {
           const displayName = sender.username ? `@${ sender.username }` : String(sender.id);
-          await this.botUtils.sendMessage(this.botUtils.adminChatId, `${ displayName } tried to use the bot while in development.`);
+          this.botUtils.notifyAdmin(`${ displayName } tried to use the bot while in development.`);
         }
         if (admission === 'development') {
           reply.text(`Our beautiful devs are developing the bot at the moment. Please don't send messages. If using it is urgent, text @tovawr`);
