@@ -10,7 +10,7 @@
   "workspaces": ["mini-app"],
   "scripts": {
     "start": "bun build/app.js",
-    "dev": "bun run build && bun --no-orphans scripts/dev.mjs",
+    "dev": "bun run build && bun --no-env-file --no-orphans scripts/dev.mjs",
     "dev:mini-app": "bun run --cwd mini-app dev",
     "build": "bun run build:bot && bun run build:mini-app",
     "build:bot": "bun --bun run tsc -p tsconfig.json",
