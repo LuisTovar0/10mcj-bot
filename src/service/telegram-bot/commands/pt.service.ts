@@ -3,6 +3,9 @@ import { Inject, Service } from "typedi";
 import config from "../../../config";
 import { tempFolder } from "../../../config/constants";
 import { prepareAudio, sendPreparedAudio } from '../../meditation-workflows/audio';
+import { VideoInputError } from "../../interfaces/i-video.service";
+import { telegramDownloadLimitMb } from "../../media-limits";
+import { checkTelegramAttachmentSize, saveTelegramAttachment } from "../attachments";
 import IBotUtilsService from "../interfaces/i-bot-utils.service";
 import IConvoMemoryService, { ConvoError } from "../interfaces/i-convo-memory.service";
 import IListsService from "../interfaces/i-lists.service";
@@ -10,7 +13,7 @@ import IPtService from "../interfaces/i-pt.service";
 import BotError from "../bot-error";
 import { type BotMenu, type RegisterMenuAction, startWorkflow } from "../bot-menu";
 import * as textFormatting from "../text-formatting.service";
-import { Bot, ReplyQueue } from "../types/botgram";
+import { ReplyQueue } from "../types/botgram";
 import { InputFile, Message, messageAudio, messageText } from "../types/model";
 
 @Service()
@@ -26,21 +29,22 @@ export default class PtService implements IPtService {
   }
 
   registerCommands(menu: BotMenu, registerMenuAction: RegisterMenuAction): void {
+    const askMedia = `Envia o áudio (até ${ telegramDownloadLimitMb } MB) e o texto da meditação em duas mensagens.`;
     registerMenuAction('pt_testar', async msg => {
       await startWorkflow(this.convoService, menu, msg.chat.id, { command: 'pt_testar', data: { audio: false } },
-          'Envia o áudio e o texto da meditação em duas mensagens. Receberás a pré-visualização aqui.');
+          askMedia + ' Receberás a pré-visualização aqui.');
     });
 
     if (this.channel) {
       registerMenuAction('pt_enviar', async msg => {
         await this.listsService.ensureEditor(msg);
         await startWorkflow(this.convoService, menu, msg.chat.id, { command: 'pt_enviar', data: { audio: false } },
-            `Envia o áudio e o texto da meditação em duas mensagens. Quando receber os dois, o bot publica a meditação em @${ this.channel }.`);
+            `${ askMedia } Quando receber os dois, o bot publica a meditação em @${ this.channel }.`);
       });
     }
   }
 
-  async handleAudio(bot: Bot, msg: messageAudio, reply: ReplyQueue, menu: BotMenu): Promise<void> {
+  async handleAudio(msg: messageAudio, reply: ReplyQueue, menu: BotMenu): Promise<void> {
     const chatId = msg.chat.id;
     const hasAudio = await this.convoService.hasAudio(chatId);
     if (hasAudio === null)
@@ -51,9 +55,13 @@ export default class PtService implements IPtService {
       return;
     }
 
-    reply.text(`péràí... a baixar`);
-    reply.text(`\u{1F4E5}`);
-    await this.botUtils.saveFile(bot, msg.file, `${ tempFolder }/${ chatId }`);
+    try {
+      checkTelegramAttachmentSize('audio', msg.file.size);
+      await saveTelegramAttachment(this.botUtils, 'audio', msg.file.id, `${ tempFolder }/${ chatId }`, AbortSignal.timeout(90_000));
+    } catch (error) {
+      if (!(error instanceof VideoInputError)) throw error;
+      return menu.attachmentPrompt(chatId, await this.convoService.wholeConvo(chatId), error, 'audio');
+    }
     await this.convoService.setAudio(chatId, true);
     if (await this.convoService.getText(chatId))
       await this.finalResponse(msg, reply);

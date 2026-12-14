@@ -1,17 +1,17 @@
 import moment from 'moment';
 import { openAsBlob } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Container } from 'typedi';
 import config from '../../config';
 import type { ThumbnailBackground } from '../../domain/simple-user';
 import { parseSeparatorColor, type ThumbnailStyle } from '../../domain/thumbnail-style';
 import type IVideoService from '../interfaces/i-video.service';
-import { mediaDirectory } from '../meditations/media';
 import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../media-limits';
+import { readTelegramAttachment } from '../telegram-bot/attachments';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
 import type MediaQuota from '../telegram-bot/media-quota';
-import { downloadVideoInput, videoUpload } from '../telegram-bot/commands/video-files';
+import { videoUpload } from '../telegram-bot/commands/video-files';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
 import { backgroundHash, backgroundLabel, coverDate, coverDateLabel, CoverPreferences } from '../thumbnail/cover-preferences';
@@ -53,11 +53,7 @@ export class MiniAppMedia {
   private async savedCover(id: number, cancelled?: AbortSignal) {
     const timeout = AbortSignal.timeout(30_000);
     const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
-    const defaults = await this.preferences.defaults(id, file => mediaDirectory(async dir => {
-      const path = join(dir, 'background');
-      await downloadVideoInput(this.telegram, 'photo', file, path, signal);
-      return readFile(path);
-    }));
+    const defaults = await this.preferences.defaults(id, file => readTelegramAttachment(this.telegram, 'photo', file, signal));
     if (!defaults.background) throw new MiniAppError(503, 'A imagem de fundo não está disponível.');
     return { style: defaults.style, ...defaults.background };
   }

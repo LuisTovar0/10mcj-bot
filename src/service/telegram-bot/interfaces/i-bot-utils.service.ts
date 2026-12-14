@@ -1,7 +1,4 @@
-import fs from "fs";
-
-import { Bot, ReplyQueue } from "../types/botgram";
-import { FileLike } from "../types/model";
+import { ReplyQueue } from "../types/botgram";
 
 export default interface IBotUtilsService {
   token: string;
@@ -10,6 +7,7 @@ export default interface IBotUtilsService {
   adminChatId: number;
 
   apiMethod(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<void>;
+
   apiResult(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<unknown>;
 
   sendMessage(chatId: number, message: string, signal?: AbortSignal): Promise<void>;
@@ -22,7 +20,4 @@ export default interface IBotUtilsService {
 
   deleteUserData(chatId: number): Promise<void>;
 
-  loadFile(bot: Bot, file: FileLike): Promise<Buffer>;
-
-  saveFile(bot: Bot, file: FileLike, fileName: fs.PathLike): Promise<void>;
 }

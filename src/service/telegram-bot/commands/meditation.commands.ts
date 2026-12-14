@@ -1,23 +1,21 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { VideoInputError } from '../../interfaces/i-video.service';
-import { mediaDirectory } from '../../meditations/media';
+import { telegramDownloadLimitMb } from '../../media-limits';
 import {
   type Choice, displayDate, lisbonDay, type Meditation, meditationCheckIcon, meditationStatusLabels, MeditationError,
   type MeditationLookup, parseDate,
 } from '../../meditations/meditation';
 import { podcastLabel } from '../../meditations/podcast';
 import { getMeditationWorkflows } from '../../meditations/workflows';
-import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from '../bot-menu';
+import { checkTelegramAttachmentSize, readTelegramAttachment } from '../attachments';
+import { type BotMenu, menuButton, miniAppToolUrl, type MiniAppUploadView, type RegisterMenuAction, startWorkflow } from '../bot-menu';
 import type IBotUtilsService from '../interfaces/i-bot-utils.service';
 import type { Convo, default as IConvoMemoryService } from '../interfaces/i-convo-memory.service';
 import type IListsService from '../interfaces/i-lists.service';
 import type { PrivateChatUpdate } from '../telegram-user-id';
-import type { Message } from '../types/model';
-import { checkInputSize, downloadVideoInput } from './video-files';
+import type { InlineKeyboardButton, Message } from '../types/model';
 
 type Step = 'menu' | 'list' | 'getDate' | 'imageDate' | 'photo' | 'imageReview' | 'publishDate'
-    | 'title' | 'author' | 'tags' | 'audio' | 'publishReview' | 'mp3' | 'transcribing';
+    | 'title' | 'author' | 'tags' | 'audio' | 'publishPhoto' | 'publishReview' | 'mp3' | 'transcribing';
 
 export interface MeditationDraft {
   step: Step;
@@ -31,6 +29,7 @@ export interface MeditationDraft {
   author?: Choice;
   selected?: Choice[];
   file?: string;
+  photo?: string;
 }
 
 type Workflow = Convo & { data: { meditation: MeditationDraft } };
@@ -38,6 +37,12 @@ const cancel = [ menuButton('Cancelar', 'cancel') ];
 const datePrompt = 'Envia a data no formato DD/MM/AAAA.';
 const inactive = 'Esta ação já não está disponível. Abre /pt_meditacoes.';
 const back = [ [ menuButton('Meditações', 'pt_meditacoes') ] ];
+const attachmentHint = `(até ${ telegramDownloadLimitMb } MB)`;
+
+function uploadView(step: Step): MiniAppUploadView {
+  if (step === 'photo' || step === 'imageReview') return 'find';
+  return step === 'mp3' ? 'suggest' : 'publicar';
+}
 
 function isWorkflow(convo: Convo | null): convo is Workflow {
   return convo?.command === 'pt_meditacoes' && 'meditation' in convo.data;
@@ -140,7 +145,7 @@ export class MeditationCommands {
     action('pt_med_suggest', [ 'menu' ], async (msg, convo, draft) => {
       if (!this.workflows.suggestionsEnabled) throw new MeditationError('tags');
       draft.step = 'mp3';
-      await menu.prompt(msg.chat.id, convo, 'Envia a meditação em MP3 para sugerir etiquetas.');
+      await menu.prompt(msg.chat.id, convo, `Envia a meditação em MP3 ${ attachmentHint } para sugerir etiquetas.`);
     });
     for (const [ name, offset ] of [ [ 'pt_med_previous', -1 ], [ 'pt_med_next', 1 ] ] as const) {
       action(name, [ 'list', 'author', 'tags' ], async (msg, convo, draft) => {
@@ -148,7 +153,7 @@ export class MeditationCommands {
         await this.showPage(msg.chat.id, menu, convo);
       });
     }
-    action('pt_med_confirm', [ 'imageReview', 'publishReview' ], (msg, _convo, draft) => this.confirm(msg, menu, draft));
+    action('pt_med_confirm', [ 'imageReview', 'publishReview' ], (msg, convo, draft) => this.confirm(msg, menu, convo, draft));
   }
 
   private async guarded(id: number, menu: BotMenu, work: () => Promise<void>) {
@@ -187,7 +192,14 @@ export class MeditationCommands {
     const convo = await this.convos.wholeConvo(id);
     if (!isWorkflow(convo)) return false;
     await this.lists.ensureEditor(msg, true);
-    await this.guarded(id, menu, () => this.input(msg, menu, convo, convo.data.meditation));
+    await this.guarded(id, menu, async () => {
+      try {
+        await this.input(msg, menu, convo, convo.data.meditation);
+      } catch (error) {
+        if (!(error instanceof VideoInputError)) throw error;
+        await menu.attachmentPrompt(id, convo, error, uploadView(convo.data.meditation.step));
+      }
+    });
     return true;
   }
 
@@ -206,7 +218,7 @@ export class MeditationCommands {
         if (draft.step === 'imageDate') {
           draft.record = await this.workflows.findForImage(date);
           draft.step = 'photo';
-          return prompt(`Envia a nova foto para «${ draft.record.title }» (${ displayDate(date) }).`);
+          return prompt(`Envia a nova foto ${ attachmentHint } para «${ draft.record.title }» (${ displayDate(date) }).`);
         }
         draft.step = 'title';
         return prompt('Envia o título da meditação.');
@@ -233,28 +245,35 @@ export class MeditationCommands {
         }
         draft.selected = selected as Choice[];
         draft.step = 'audio';
-        return prompt('Envia o ficheiro de áudio da meditação.');
+        return prompt(`Envia o ficheiro de áudio da meditação ${ attachmentHint }.`);
       }
       case 'photo':
+      case 'publishPhoto':
         if (msg.type !== 'photo') return prompt('Envia a imagem como foto no Telegram.');
-        checkInputSize('photo', msg.image.file.size);
-        draft.file = msg.image.file.id;
-        await this.api.apiMethod('sendPhoto', { chat_id: id, photo: draft.file });
-        draft.step = 'imageReview';
+        checkTelegramAttachmentSize('photo', msg.image.file.size);
+        if (draft.step === 'publishPhoto') draft.photo = msg.image.file.id;
+        else draft.file = msg.image.file.id;
+        await this.api.apiMethod('sendPhoto', { chat_id: id, photo: msg.image.file.id });
+        draft.step = draft.step === 'publishPhoto' ? 'publishReview' : 'imageReview';
         return this.review(id, menu, convo);
       case 'audio':
       case 'mp3': {
         if (msg.type !== 'audio' && msg.type !== 'document') return prompt('Envia o ficheiro de áudio.');
-        if (draft.step === 'mp3' && msg.file.mime !== 'audio/mpeg' && !(msg.type === 'document' && /\.mp3$/i.test(msg.filename ?? ''))
+        const suggesting = draft.step !== 'audio';
+        if (suggesting && msg.file.mime !== 'audio/mpeg' && !(msg.type === 'document' && /\.mp3$/i.test(msg.filename ?? ''))
             && !(msg.type === 'audio' && !msg.file.mime)) return prompt('Envia um ficheiro MP3.');
-        checkInputSize('audio', msg.file.size);
-        if (draft.step === 'mp3') return this.startSuggestions(msg, menu, convo, msg.file.id);
+        checkTelegramAttachmentSize('audio', msg.file.size);
+        if (suggesting) return this.startSuggestions(msg, menu, convo, msg.file.id);
         draft.file = msg.file.id;
         await this.api.apiMethod(msg.type === 'audio' ? 'sendAudio' : 'sendDocument', {
           chat_id: id, [msg.type]: draft.file,
         });
-        draft.step = 'publishReview';
-        return this.review(id, menu, convo);
+        if (draft.photo) {
+          draft.step = 'publishReview';
+          return this.review(id, menu, convo);
+        }
+        draft.step = 'publishPhoto';
+        return prompt(`Envia a imagem da meditação como foto no Telegram ${ attachmentHint }.`);
       }
       case 'publishReview':
       case 'imageReview':
@@ -272,32 +291,41 @@ export class MeditationCommands {
     const draft = convo.data.meditation;
     const text = draft.step === 'imageReview'
         ? `Substituir a imagem de «${ draft.record!.title }» em ${ displayDate(draft.date!) }?`
-        : `Publicar em ${ displayDate(draft.date!) }?\n${ draft.title }\nAutor: ${ draft.author!.name }\nEtiquetas: ${ draft.selected!.map(t => t.name).join(', ') }\nÁudio: ficheiro acima.`;
+        : `Publicar em ${ displayDate(draft.date!) }?\n${ draft.title }\nAutor: ${ draft.author!.name }\nEtiquetas: ${ draft.selected!.map(t => t.name).join(', ') }\nÁudio e imagem: ficheiros acima.`;
     await menu.send(id, text, [ [ menuButton('Confirmar', 'pt_med_confirm') ], cancel ], convo);
   }
 
-  private download(file: string, kind: 'audio' | 'photo', signal: AbortSignal) {
-    return mediaDirectory(async dir => {
-      const path = join(dir, 'media');
-      await downloadVideoInput(this.api, kind, file, path, signal);
-      return new Blob([new Uint8Array(await readFile(path))], {type: kind === 'photo' ? 'image/jpeg' : 'audio/mpeg'});
-    });
+  private async download(file: string, kind: 'audio' | 'photo', signal: AbortSignal) {
+    const bytes = await readTelegramAttachment(this.api, kind, file, signal);
+    return new Blob([ new Uint8Array(bytes) ], { type: kind === 'photo' ? 'image/jpeg' : 'audio/mpeg' });
   }
 
-  private async confirm(msg: PrivateChatUpdate, menu: BotMenu, draft: MeditationDraft) {
+  private async confirm(msg: PrivateChatUpdate, menu: BotMenu, convo: Workflow, draft: MeditationDraft) {
     const id = msg.chat.id;
-    await this.convos.delete(id);
     const authorize = () => this.lists.ensureEditor(msg);
     const signal = AbortSignal.timeout(120_000);
-    if (draft.step === 'imageReview') {
-      const photo = await this.download(draft.file!, 'photo', signal);
+    const replacing = draft.step === 'imageReview';
+    let audio: Blob | undefined;
+    let image: Blob;
+    try {
+      if (!replacing) audio = await this.download(draft.file!, 'audio', signal);
+      image = await this.download((replacing ? draft.file : draft.photo)!, 'photo', signal);
+    } catch (error) {
+      if (!(error instanceof VideoInputError)) throw error;
+      if (replacing || error.input === 'audio') delete draft.file;
+      else delete draft.photo;
+      draft.step = replacing ? 'photo' : error.input === 'audio' ? 'audio' : 'publishPhoto';
+      return menu.attachmentPrompt(id, convo, error, uploadView(draft.step));
+    }
+
+    await this.convos.delete(id);
+    if (replacing) {
       // Telegram's photo attachment is already a JPEG.
-      await this.workflows.replaceImage(draft.record!, photo, authorize, file => file);
+      await this.workflows.replaceImage(draft.record!, image, authorize, file => file);
       return menu.send(id, 'Imagem alterada.', back);
     }
-    const audio = await this.download(draft.file!, 'audio', signal);
     await this.workflows.create({
-      date: draft.date!, title: draft.title!, author: draft.author!, tags: draft.selected!, audio,
+      date: draft.date!, title: draft.title!, author: draft.author!, tags: draft.selected!, audio: audio!, image,
     }, authorize, signal);
     await menu.send(id, 'Meditação publicada.', back);
   }
@@ -321,6 +349,7 @@ export class MeditationCommands {
 
   private async startSuggestions(msg: PrivateChatUpdate, menu: BotMenu, convo: Workflow, file: string) {
     const id = msg.chat.id;
+    const draft = convo.data.meditation;
     if (!this.workflows.suggestionsEnabled) throw new MeditationError('tags');
     if (this.jobs.size) throw new MeditationError('busy');
     const controller = new AbortController();
@@ -339,6 +368,15 @@ export class MeditationCommands {
         const names = await this.workflows.suggest(await this.download(file, 'audio', signal), signal);
         result = 'Etiquetas sugeridas para revisão\n' + names.join('\n');
       } catch (error) {
+        if (error instanceof VideoInputError) {
+          return this.inChat(id, async () => {
+            if (controller.signal.aborted || await this.convos.wholeConvo(id) !== convo) return;
+            await this.lists.ensureEditor(msg, true);
+            this.jobs.delete(id);
+            draft.step = 'mp3';
+            await menu.attachmentPrompt(id, convo, error, uploadView(draft.step));
+          });
+        }
         result = error instanceof MeditationError ? error.message : 'Não consegui sugerir etiquetas.';
       }
       await this.inChat(id, async () => {
@@ -348,6 +386,8 @@ export class MeditationCommands {
         await menu.send(id, result, back);
       });
     };
-    void run().catch(() => {}).finally(() => this.jobs.delete(id));
+    void run().catch(() => {}).finally(() => {
+      if (this.jobs.get(id) === controller) this.jobs.delete(id);
+    });
   }
 }

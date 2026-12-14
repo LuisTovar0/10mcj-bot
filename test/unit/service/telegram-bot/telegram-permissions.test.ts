@@ -32,6 +32,7 @@ import { getFullInfo, theDate } from "../../../../src/service/telegram-bot/text-
 import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
 import type { InlineKeyboardButton } from "../../../../src/service/telegram-bot/types/model";
 import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
+import { telegramDownloadLimitBytes, uploadLimitBytes, uploadTooLarge } from "../../../../src/service/media-limits";
 
 const adminId = 9000000401;
 const editorId = 9000000402;
@@ -158,9 +159,10 @@ describe("Telegram permissions through Botgram", () => {
   let writePreferences: ISimpleUserService['saveThumbnailPreferences'];
   let gallery: Map<string, Buffer>;
   let unavailableFiles: Set<string>;
+  let downloadFile: (id: string) => Promise<Response>;
   const retiredGalleryCommands = [ 'images', 'img_add', 'img_choose', 'chosen_img' ];
   const galleryPhoto = Buffer.from('selected gallery photo');
-  const uploadedBackground = Buffer.from('file contents');
+  const uploadedBackground = Buffer.from('photo bytes');
   let tempFolderCreated: boolean;
 
   function mockFetch(handler: (request: Request) => Promise<Response>) {
@@ -225,7 +227,7 @@ describe("Telegram permissions through Botgram", () => {
       async createVideo(audio, image, output) {
         videoOutput = output;
         assert.equal(await readFile(audio, 'utf8'), 'audio bytes');
-        assert.equal(await readFile(image, 'utf8'), 'photo bytes');
+        assert.deepEqual(await readFile(image), uploadedBackground);
         await writeFile(output, 'test video');
         return 12.345;
       },
@@ -242,6 +244,7 @@ describe("Telegram permissions through Botgram", () => {
     };
     gallery = new Map([ [ 'gallery', galleryPhoto ] ]);
     unavailableFiles = new Set();
+    downloadFile = async id => new Response(id === 'photo' ? new Uint8Array(uploadedBackground) : id + ' bytes');
     ai = {
       state: 'enabled',
       start(request) {
@@ -375,12 +378,6 @@ describe("Telegram permissions through Botgram", () => {
         queueMicrotask(respond);
       }
     };
-    bot.fileLoad = ((file, callback) => {
-      const id = typeof file === 'string' ? file : file.id;
-      downloadedFiles.push(id);
-      if (unavailableFiles.has(id)) return callback(new Error('Telegram file unavailable'));
-      callback(null, uploadedBackground);
-    }) as Bot["fileLoad"];
     mockFetch(async request => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.telegram.org");
@@ -390,7 +387,7 @@ describe("Telegram permissions through Botgram", () => {
         if (unavailableFiles.has(String(id))) return Response.json({ ok: false }, { status: 400 });
         return Response.json({ ok: true, result: { file_path: id } });
       }
-      if (url.pathname.startsWith('/file/')) return new Response(url.pathname.split('/').at(-1) + ' bytes');
+      if (url.pathname.startsWith('/file/')) return downloadFile(url.pathname.split('/').at(-1)!);
       assert.equal(request.method, "POST");
       telegramMethods.push(url.pathname.split("/").at(-1)!);
       telegramUploads.push(await request.formData());
@@ -459,7 +456,7 @@ describe("Telegram permissions through Botgram", () => {
   async function eventually(check: () => boolean | Promise<boolean>) {
     const deadline = Date.now() + 1500;
     while (!await check()) {
-      assert.ok(Date.now() < deadline, 'Timed out waiting for the background video job');
+      assert.ok(Date.now() < deadline, 'Timed out waiting for the background job');
       await delay(5);
     }
   }
@@ -1038,38 +1035,88 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it("enforces the download limit when Telegram omits the size in the update", async () => {
-    const limit = 20 * 1024 ** 2;
-    let sizeReported = true;
+    const limit = telegramDownloadLimitBytes;
+    let advertisedAt: 'getFile' | 'header' | undefined = 'getFile';
     let downloadCount = 0;
+    let cancelled = false;
     mockFetch(async request => {
       if (request.url.endsWith('/getFile')) {
         return Response.json({
-          ok: true, result: { file_path: 'audio', file_size: sizeReported ? limit + 1 : undefined },
+          ok: true, result: { file_path: 'audio', file_size: advertisedAt === 'getFile' ? limit + 1 : undefined },
         });
       }
       downloadCount++;
-      return new Response(new Uint8Array(limit + 1));
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); },
+        cancel() { cancelled = true; },
+      });
+      return new Response(body, advertisedAt === 'header' ? { headers: { 'content-length': String(limit + 1) } } : {});
     });
     await send(adminId, '/pt_video');
     await send(adminId, audio);
     await send(adminId, photo);
     await eventually(() => replies.at(-1)!.includes('20 MB'));
     assert.equal(downloadCount, 0);
-    sizeReported = false;
+    advertisedAt = 'header';
     await send(adminId, audio);
     await eventually(() => replies.at(-1)!.includes('20 MB'));
     assert.equal(downloadCount, 1);
+    assert.ok(cancelled);
+    advertisedAt = undefined;
+    cancelled = false;
+    await send(adminId, audio);
+    await eventually(() => replies.at(-1)!.includes('20 MB'));
+    assert.equal(downloadCount, 2);
+    assert.ok(cancelled);
     assert.deepEqual(await memory.getData(adminId), { video: { photo: 'photo' } });
     assert.equal(videoOutput, undefined);
+  });
+
+  it('rejects large preview attachments before lookup and offers the appropriate upload tool', async () => {
+    const previous = process.env.MINI_APP_URL;
+    process.env.MINI_APP_URL = 'https://bot.example.test/mini-app';
+    try {
+      await send(editorId, '/pt_testar');
+      await send(editorId, text);
+      await send(editorId, { audio: { ...audio.audio, file_size: telegramDownloadLimitBytes + 1 } });
+      assert.deepEqual(downloadedFiles, []);
+      assert.match(replies.at(-1)!, /Na aplicação, podes enviar ficheiros até 30 MB/);
+      assert.deepEqual(keyboard?.flat().find(key => key.web_app)?.web_app,
+          { url: 'https://bot.example.test/mini-app?view=audio' });
+      assert.equal(await memory.hasAudio(editorId), false);
+      assert.ok(await memory.getText(editorId));
+
+      await send(editorId, { audio: { ...audio.audio, file_size: uploadLimitBytes + 1 } });
+      assert.deepEqual(downloadedFiles, []);
+      assert.equal(replies.at(-1), uploadTooLarge);
+      assert.ok(keyboard?.flat().every(key => !key.web_app));
+      await send(editorId, { audio: { ...audio.audio, file_size: telegramDownloadLimitBytes } });
+      assert.deepEqual(downloadedFiles, [ 'audio' ]);
+      assert.deepEqual(telegramMethods, [ 'sendAudio' ]);
+    } finally {
+      if (previous === undefined) delete process.env.MINI_APP_URL;
+      else process.env.MINI_APP_URL = previous;
+    }
+  });
+
+  it('keeps the cover draft when a replacement photo is too large', async () => {
+    await send(adminId, '/pt_img_ai Uma capa');
+    await press(adminId, button('Alterar imagem'));
+    await send(adminId, { photo: [ { ...photo.photo[0], file_size: telegramDownloadLimitBytes + 1 } ] });
+    assert.deepEqual(downloadedFiles, []);
+    assert.match(replies.at(-1)!, /descarregar ficheiros até 20 MB/);
+    await send(adminId, photo);
+    assert.match(replies.at(-1)!, /Título: Uma capa/);
+    assert.deepEqual(downloadedFiles, [ 'photo' ]);
   });
 
   it("checks input sizes, asks for the unreadable file again and keeps the accepted input", async () => {
     await send(adminId, '/pt_video');
     await send(adminId, { audio: { ...audio.audio, file_size: 20 * 1024 ** 2 + 1 } });
-    assert.match(replies.at(-1)!, /áudio excede 20 MB/);
+    assert.match(replies.at(-1)!, /descarregar ficheiros até 20 MB/);
     await send(adminId, audio);
     await send(adminId, { photo: [ { ...photo.photo[0], file_size: 20 * 1024 ** 2 + 1 } ] });
-    assert.match(replies.at(-1)!, /foto excede 20 MB/);
+    assert.match(replies.at(-1)!, /descarregar ficheiros até 20 MB/);
     assert.deepEqual(downloadedFiles, []);
     unavailableFiles.add('photo');
     await send(adminId, photo);
@@ -1353,10 +1400,11 @@ describe("Telegram permissions through Botgram", () => {
     await send(editorId, 'Uma capa');
     await press(editorId, button('Alterar imagem'));
     await send(editorId, photo);
-    const fileLoad = bot.fileLoad;
-    bot.fileLoad = ((file, callback) => {
-      void whitelist.remove(editorId).then(() => fileLoad(file, callback));
-    }) as Bot["fileLoad"];
+    const originalDownload = downloadFile;
+    downloadFile = async id => {
+      await whitelist.remove(editorId);
+      return originalDownload(id);
+    };
 
     await press(editorId, button('CRIAR IMAGEM'));
     assert.match(replies.at(-1)!, /approved editors/);
@@ -1536,7 +1584,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(callbackAnswers.at(-1)?.show_alert, true);
 
     const replacement = Buffer.from('replacement photo');
-    bot.fileLoad = ((_file, callback) => callback(null, replacement)) as Bot['fileLoad'];
+    downloadFile = async () => new Response(new Uint8Array(replacement));
     await press(adminId, button('CRIAR IMAGEM'));
     assert.match(replies.at(-1)!, /imagem de fundo mudou/);
     assert.deepEqual(reviewPhotos.at(-1)?.photo, replacement);
@@ -1847,7 +1895,7 @@ describe("Telegram permissions through Botgram", () => {
     const uploadedAudio = upload.get("audio");
     assert.ok(uploadedAudio instanceof File);
     assert.equal(uploadedAudio.name, String(editorId));
-    assert.equal(await uploadedAudio.text(), "file contents");
+    assert.equal(await uploadedAudio.text(), "audio bytes");
     assert.equal(await memory.exists(editorId), false);
     await assert.rejects(stat(audioPath), { code: "ENOENT" });
   });
@@ -1875,10 +1923,11 @@ describe("Telegram permissions through Botgram", () => {
       await whitelist.add(editorId);
       await send(editorId, `/${ command }`);
       await send(editorId, inputs[1]);
-      const loadFile = bot.fileLoad;
-      bot.fileLoad = ((file, callback) => {
-        void whitelist.remove(editorId).then(() => loadFile.call(bot, file, callback));
-      }) as Bot["fileLoad"];
+      const originalDownload = downloadFile;
+      downloadFile = async id => {
+        await whitelist.remove(editorId);
+        return originalDownload(id);
+      };
       await send(editorId, inputs[0]);
       assert.match(replies.at(-1)!, /approved editors/);
       assert.deepEqual(telegramMethods, []);

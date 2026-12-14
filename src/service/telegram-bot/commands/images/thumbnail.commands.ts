@@ -9,6 +9,9 @@ import {
 import type { MediaReservation } from "../../../../persistence/repos/interfaces/i-media-quota.repo";
 import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
 import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
+import { VideoInputError } from "../../../interfaces/i-video.service";
+import { telegramDownloadLimitMb } from "../../../media-limits";
+import { checkTelegramAttachmentSize, readTelegramAttachment, TelegramAttachmentTooLarge } from "../../attachments";
 import type { RegisterCommand } from "../../bot-commands";
 import BotError from "../../bot-error";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../../bot-menu";
@@ -18,6 +21,7 @@ import type IListsService from "../../interfaces/i-lists.service";
 import type MediaQuota from "../../media-quota";
 import { type PrivateChatUpdate, privateSender } from "../../telegram-user-id";
 import type { Bot } from "../../types/botgram";
+import type { File } from "../../types/model";
 import { thumbnailReview } from "./thumbnail-review";
 
 const thumbnailCommand = 'pt_img_ai';
@@ -29,7 +33,7 @@ const inputDateFormat = 'DD/MM/YYYY';
 const draftPrompts = {
   title: 'Envia o título que queres pôr na capa do vídeo.',
   date: 'Envia a nova data no formato DD/MM/AAAA.',
-  background: 'Envia uma foto para o fundo da capa.',
+  background: `Envia uma foto para o fundo da capa (até ${ telegramDownloadLimitMb } MB).`,
   color: 'Escolhe uma cor para a linha ou escreve um nome (por exemplo, verde) ou um código hexadecimal (#33AA77).',
   tag: 'Envia o texto da etiqueta especial tal como queres que apareça na capa.',
 };
@@ -56,17 +60,17 @@ export default class ThumbnailCommands {
     return this.aiThumbnails.state === 'enabled';
   }
 
-  registerCommands(bot: Bot, menu: BotMenu, registerCommand: RegisterCommand, registerMenuAction: RegisterMenuAction): void {
-    registerMenuAction(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg), false);
-    registerCommand(thumbnailCommand, msg => this.startThumbnail(bot, menu, msg, msg.args().trim()));
+  registerCommands(menu: BotMenu, registerCommand: RegisterCommand, registerMenuAction: RegisterMenuAction): void {
+    registerMenuAction(thumbnailCommand, msg => this.startThumbnail(menu, msg), false);
+    registerCommand(thumbnailCommand, msg => this.startThumbnail(menu, msg, msg.args().trim()));
 
-    registerMenuAction('thumbnail_create', msg => this.confirmThumbnail(bot, menu, msg), false);
+    registerMenuAction('thumbnail_create', msg => this.confirmThumbnail(menu, msg), false);
     for (const direction of [ 'prev', 'next' ] as const) {
       registerMenuAction(`thumbnail_${ direction }`, async msg => {
         const workflow = await this.activeThumbnail(msg);
         if (workflow?.data.thumbnail.step !== 'review') return;
         const page = (workflow.data.thumbnail.reviewPage ?? 0) + (direction === 'next' ? 1 : -1);
-        await this.showReview(bot, menu, msg.chat.id, workflow, undefined, undefined, page);
+        await this.showReview(menu, msg.chat.id, workflow, undefined, undefined, page);
       }, false);
     }
     for (const field of [ 'title', 'date', 'background', 'color', 'tag' ] as const) {
@@ -89,7 +93,7 @@ export default class ThumbnailCommands {
           style.template = style.template === 'regular' ? 'special' : 'regular';
           workflow.data.thumbnail.specialTag = null;
         }
-        await this.showReview(bot, menu, msg.chat.id, workflow);
+        await this.showReview(menu, msg.chat.id, workflow);
       }, false);
     }
     for (const preset of [ 'yellow', 'blue' ] as const) {
@@ -97,7 +101,7 @@ export default class ThumbnailCommands {
         const workflow = await this.activeThumbnail(msg);
         if (workflow?.data.thumbnail.step !== 'color' || !workflow.data.thumbnail.style) return;
         workflow.data.thumbnail.style.separatorColor = separatorColors[preset];
-        await this.showReview(bot, menu, msg.chat.id, workflow);
+        await this.showReview(menu, msg.chat.id, workflow);
       }, false);
     }
     for (const field of [ 'date', 'color', 'tag' ] as const) {
@@ -106,13 +110,13 @@ export default class ThumbnailCommands {
         if (workflow?.data.thumbnail.step !== field) return;
         const draft = workflow.data.thumbnail;
         if (field === 'tag' && !draft.specialTag && draft.style) draft.style.template = 'regular';
-        await this.showReview(bot, menu, msg.chat.id, workflow);
+        await this.showReview(menu, msg.chat.id, workflow);
       }, false);
     }
   }
 
   async handleInput(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate,
-                    input: { text?: string; photoId?: string } = {}): Promise<boolean> {
+                    input: { text?: string; photo?: File } = {}): Promise<boolean> {
     const workflow = await this.activeThumbnail(msg);
     if (!workflow) return false;
     const chatId = msg.chat.id;
@@ -121,20 +125,20 @@ export default class ThumbnailCommands {
       case 'title':
         if (input.text) {
           draft.title = input.text;
-          await this.showReview(bot, menu, chatId, workflow);
+          await this.showReview(menu, chatId, workflow);
         } else await this.promptForDraftField(menu, chatId, workflow, 'title');
         break;
       case 'tag':
         if (input.text) {
           draft.specialTag = input.text;
-          await this.showReview(bot, menu, chatId, workflow);
+          await this.showReview(menu, chatId, workflow);
         } else await this.promptForDraftField(menu, chatId, workflow, 'tag');
         break;
       case 'date': {
         const date = moment.utc(input.text ?? '', inputDateFormat, true);
         if (date.isValid() && date.year() > 0) {
           draft.date = date.format(draftDateFormat);
-          await this.showReview(bot, menu, chatId, workflow);
+          await this.showReview(menu, chatId, workflow);
         } else await this.promptForDraftField(menu, chatId, workflow, 'date', 'Data inválida.');
         break;
       }
@@ -143,13 +147,13 @@ export default class ThumbnailCommands {
         const color = parseSeparatorColor(input.text ?? '');
         if (color) {
           draft.style.separatorColor = color;
-          await this.showReview(bot, menu, chatId, workflow);
+          await this.showReview(menu, chatId, workflow);
         } else await this.promptForDraftField(menu, chatId, workflow, 'color', 'Cor inválida.');
         break;
       }
       case 'background':
-        if (input.photoId) {
-          await this.changeBackground(bot, menu, chatId, workflow, { kind: 'telegram', id: input.photoId });
+        if (input.photo) {
+          await this.changeBackground(menu, chatId, workflow, input.photo);
         } else await this.promptForDraftField(menu, chatId, workflow, 'background');
         break;
       case 'review':
@@ -159,7 +163,7 @@ export default class ThumbnailCommands {
     return true;
   }
 
-  private async startThumbnail(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate, title = ''): Promise<void> {
+  private async startThumbnail(menu: BotMenu, msg: PrivateChatUpdate, title = ''): Promise<void> {
     const chatId = msg.chat.id;
     const current = await this.convoService.wholeConvo(chatId);
     const active = isThumbnailWorkflow(current);
@@ -170,8 +174,8 @@ export default class ThumbnailCommands {
       const draft = current.data.thumbnail;
       draft.specialTag ??= null;
       if (title) draft.title = title;
-      if (title && draft.step !== 'background') await this.showReview(bot, menu, chatId, current);
-      else await this.showDraftStep(bot, menu, chatId, current);
+      if (title && draft.step !== 'background') await this.showReview(menu, chatId, current);
+      else await this.showDraftStep(menu, chatId, current);
       return;
     }
 
@@ -185,7 +189,7 @@ export default class ThumbnailCommands {
       },
     };
     await startWorkflow(this.convoService, menu, chatId, workflow,
-        () => this.showDraftStep(bot, menu, chatId, workflow));
+        () => this.showDraftStep(menu, chatId, workflow));
   }
 
   private async activeThumbnail(msg: PrivateChatUpdate): Promise<ThumbnailWorkflow | undefined> {
@@ -196,9 +200,9 @@ export default class ThumbnailCommands {
     return workflow;
   }
 
-  private async showDraftStep(bot: Bot, menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow): Promise<void> {
+  private async showDraftStep(menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow): Promise<void> {
     const { step } = workflow.data.thumbnail;
-    if (step === 'review') await this.showReview(bot, menu, chatId, workflow);
+    if (step === 'review') await this.showReview(menu, chatId, workflow);
     else await this.promptForDraftField(menu, chatId, workflow, step);
   }
 
@@ -217,7 +221,7 @@ export default class ThumbnailCommands {
         photo && { bytes: photo, hash: backgroundHash(photo) });
   }
 
-  private async showReview(bot: Bot, menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
+  private async showReview(menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
                            photo?: Buffer, notice?: string, page = 0): Promise<void> {
     const draft = workflow.data.thumbnail;
     if (!draft.title) {
@@ -226,7 +230,7 @@ export default class ThumbnailCommands {
     }
 
     if (!draft.background || !draft.style) {
-      const defaults = await this.preferences.defaults(chatId, id => this.botUtils.loadFile(bot, id));
+      const defaults = await this.preferences.defaults(chatId, id => this.readBackground(id));
       draft.style ??= defaults.style;
       if (!draft.background) {
         const resolved = defaults.background;
@@ -234,7 +238,7 @@ export default class ThumbnailCommands {
         photo = resolved?.photo;
       }
     }
-    if (draft.background) photo ??= await this.preferences.load(chatId, draft.background, id => this.botUtils.loadFile(bot, id));
+    if (draft.background) photo ??= await this.preferences.load(chatId, draft.background, id => this.readBackground(id));
     if (!photo?.length || !draft.background) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
@@ -260,18 +264,25 @@ export default class ThumbnailCommands {
     draft.step = 'review';
   }
 
-  private async changeBackground(bot: Bot, menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
-                                 source: ThumbnailBackground): Promise<void> {
-    const photo = await this.preferences.load(chatId, source, id => this.botUtils.loadFile(bot, id));
-    if (!photo?.length) {
-      await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
-      return;
-    }
-    workflow.data.thumbnail.background = source;
-    await this.showReview(bot, menu, chatId, workflow, photo);
+  private readBackground(id: string) {
+    return readTelegramAttachment(this.botUtils, 'photo', id, AbortSignal.timeout(30_000));
   }
 
-  private async confirmThumbnail(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate): Promise<void> {
+  private async changeBackground(menu: BotMenu, chatId: number, workflow: ThumbnailWorkflow,
+                                 file: File): Promise<void> {
+    let photo: Buffer;
+    try {
+      checkTelegramAttachmentSize('photo', file.size);
+      photo = await this.readBackground(file.id);
+    } catch (error) {
+      if (error instanceof VideoInputError) return menu.attachmentPrompt(chatId, workflow, error, 'capa');
+      return this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
+    }
+    workflow.data.thumbnail.background = { kind: 'telegram', id: file.id };
+    await this.showReview(menu, chatId, workflow, photo);
+  }
+
+  private async confirmThumbnail(menu: BotMenu, msg: PrivateChatUpdate): Promise<void> {
     const sender = privateSender(msg);
     if (!sender) return;
     const chatId = msg.chat.id;
@@ -280,21 +291,31 @@ export default class ThumbnailCommands {
     const { step, title, background, reviewedPhotoHash, style, specialTag } = workflow.data.thumbnail;
     if (step !== 'review' || !title || !background) return;
 
-    const photo = await this.preferences.load(chatId, background, id => this.botUtils.loadFile(bot, id));
+    let photo: Buffer | undefined;
+    if (background.kind === 'telegram') {
+      try {
+        photo = await this.readBackground(background.id);
+      } catch (error) {
+        if (error instanceof TelegramAttachmentTooLarge) {
+          workflow.data.thumbnail.step = 'background';
+          return menu.attachmentPrompt(chatId, workflow, error, 'capa');
+        }
+      }
+    } else photo = await this.preferences.load(chatId, background, id => this.readBackground(id));
     await this.listsService.ensureEditor(msg, true);
     if (!photo?.length) {
       await this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
       return;
     }
     if (backgroundHash(photo) !== reviewedPhotoHash) {
-      await this.showReview(bot, menu, chatId, workflow, photo, 'A imagem de fundo mudou. Revê a nova imagem.');
+      await this.showReview(menu, chatId, workflow, photo, 'A imagem de fundo mudou. Revê a nova imagem.');
       return;
     }
 
     const date = coverDateLabel(workflow.data.thumbnail.date);
     const unavailable = this.aiUnavailableMessage(this.aiThumbnails.state);
     if (unavailable) {
-      await this.showReview(bot, menu, chatId, workflow, photo, unavailable);
+      await this.showReview(menu, chatId, workflow, photo, unavailable);
       return;
     }
     const confirmedStyle = { ...(style ?? defaultThumbnailStyle) };
@@ -304,7 +325,7 @@ export default class ThumbnailCommands {
     }
     const slot = await this.quota.reserve(sender.id, 'image');
     if (slot.status === 'denied') {
-      await this.showReview(bot, menu, chatId, workflow, photo,
+      await this.showReview(menu, chatId, workflow, photo,
           `${ slot.notice } Carrega em CRIAR IMAGEM para tentares novamente.`);
       return;
     }
@@ -331,7 +352,7 @@ export default class ThumbnailCommands {
         const notice = job.status === 'busy'
             ? 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.'
             : this.aiUnavailableMessage(job.status);
-        await this.showReview(bot, menu, chatId, workflow, photo, notice);
+        await this.showReview(menu, chatId, workflow, photo, notice);
       }
       return;
     }

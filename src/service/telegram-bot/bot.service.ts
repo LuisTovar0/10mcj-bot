@@ -163,7 +163,7 @@ export default class BotService implements IBotService {
 
     this.pt.registerCommands(menu, registerMenuAction);
     this.listsService.registerCommands(registerCommand);
-    this.imageCommands.registerCommands(bot, menu, registerCommand, registerMenuAction);
+    this.imageCommands.registerCommands(menu, registerCommand, registerMenuAction);
     this.meditations.register(menu, registerMenuAction);
     this.videos.register(menu, registerMenuAction);
 
@@ -296,7 +296,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
 
       const command = await this.convoService.getCommand(chatId) as string;
       if (this.pt.isPtCommand(command)) {
-        await this.pt.handleAudio(bot, msg, reply, menu);
+        await this.pt.handleAudio(msg, reply, menu);
       } else if (!await this.imageCommands.handleInput(bot, menu, msg)) {
         reply.text('Esta tarefa não aceita áudio. Segue as instruções da tarefa ou usa /cancel.');
       }
@@ -310,7 +310,7 @@ Contact @tovawr for an implementation in your language!`, await menuKeyboard(msg
         return;
       }
 
-      if (!await this.imageCommands.handleInput(bot, menu, msg, { photoId: msg.image.file.id })) {
+      if (!await this.imageCommands.handleInput(bot, menu, msg, { photo: msg.image.file })) {
         reply.text(`This command doesn't want you to send photos.`);
       }
     });

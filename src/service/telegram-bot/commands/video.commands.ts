@@ -12,10 +12,12 @@ import type IListsService from "../interfaces/i-lists.service";
 import type MediaQuota from "../media-quota";
 import { type PrivateChatUpdate, privateSender } from "../telegram-user-id";
 import type { Message } from "../types/model";
-import { checkInputSize, downloadVideoInput, videoUpload } from "./video-files";
+import { checkTelegramAttachmentSize, saveTelegramAttachment } from "../attachments";
+import { telegramDownloadLimitMb, videoAudioLimitMinutes } from "../../media-limits";
+import { videoUpload } from "./video-files";
 
-const askAudio = 'Envia o ficheiro de áudio da meditação como áudio no Telegram.';
-const askPhoto = 'Áudio recebido. Agora envia a foto que queres mostrar no vídeo.';
+const askAudio = `Envia o ficheiro de áudio da meditação como áudio no Telegram (até ${ telegramDownloadLimitMb } MB e menos de ${ videoAudioLimitMinutes } minutos).`;
+const askPhoto = `Áudio recebido. Agora envia a foto que queres mostrar no vídeo (até ${ telegramDownloadLimitMb } MB).`;
 const retry = 'O rascunho está guardado. Usa /pt_video para tentar novamente.';
 type VideoConvo = Convo & { data: { video: VideoDraft } };
 
@@ -54,9 +56,9 @@ export class VideoCommands {
         : input === 'photo' && !draft.photo && msg.type === 'photo' ? msg.image.file : undefined;
     if (file) {
       try {
-        checkInputSize(input, file.size);
+        checkTelegramAttachmentSize(input, file.size);
       } catch (error) {
-        await menu.prompt(chatId, convo, error.message);
+        await menu.attachmentPrompt(chatId, convo, error, 'video');
         return true;
       }
       draft[input] = file.id;
@@ -123,7 +125,8 @@ export class VideoCommands {
         if (timeout.aborted) message = `Terminou o tempo para criar o vídeo. ${ retry }`;
         else if (error instanceof VideoInputError) {
           delete convo.data.video[error.input];
-          message = error.message;
+          this.active = undefined;
+          return menu.attachmentPrompt(chatId, convo, error, 'video');
         }
         this.active = undefined;
         await menu.prompt(chatId, convo, message);
@@ -142,8 +145,8 @@ export class VideoCommands {
       const audioPath = join(dir, 'audio');
       const photoPath = join(dir, 'photo');
       const output = join(dir, 'meditacao.mp4');
-      await downloadVideoInput(this.api, 'audio', audio, audioPath, signal);
-      await downloadVideoInput(this.api, 'photo', photo, photoPath, signal);
+      await saveTelegramAttachment(this.api, 'audio', audio, audioPath, signal);
+      await saveTelegramAttachment(this.api, 'photo', photo, photoPath, signal);
       const seconds = await render.render(audioPath, photoPath, output, signal);
       const form = await videoUpload(chatId, output, seconds);
       await this.inChat(chatId, async () => {

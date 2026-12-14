@@ -1,5 +1,4 @@
-import fs from "fs";
-import { rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { Container, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
@@ -8,9 +7,7 @@ import IBotUtilsService from "./interfaces/i-bot-utils.service";
 import IConvoMemoryService from "./interfaces/i-convo-memory.service";
 import { TelegramChatUnavailable, TelegramRejection } from "./telegram-rejection";
 import { parseTelegramUserId } from "./telegram-user-id";
-import { Bot, ReplyQueue } from "./types/botgram";
-
-import { FileLike } from "./types/model";
+import { ReplyQueue } from "./types/botgram";
 
 const unavailableChatDescriptions = new Set([
   "Bad Request: chat not found",
@@ -19,7 +16,7 @@ const unavailableChatDescriptions = new Set([
 ]);
 
 // Only retry errors that precede an HTTP connection. A reset or lost response can mean Telegram already sent the file.
-const connectionFailures = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "ENOTFOUND"]);
+const connectionFailures = new Set([ "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "ENOTFOUND" ]);
 
 async function telegramRequest(url: URL, method: string, options: RequestInit, signal?: AbortSignal) {
   const upload = options.body instanceof FormData && (method === "sendAudio" || method === "sendPhoto");
@@ -35,7 +32,7 @@ async function telegramRequest(url: URL, method: string, options: RequestInit, s
       }
       // Fetch errors can include the token in the URL. Only log known transport codes.
       if (upload) {
-        const code = disconnected || ["ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(error?.code) ? error.code : "network error";
+        const code = disconnected || [ "ECONNRESET", "EPIPE", "ETIMEDOUT" ].includes(error?.code) ? error.code : "network error";
         console.warn(`[telegram] ${ method } upload failed (${ signal?.aborted ? "aborted" : code }).`);
       }
       throw new Error(`Telegram ${ method } request failed.`);
@@ -94,19 +91,6 @@ export default class BotUtilsService implements IBotUtilsService {
     void this.sendMessage(this.adminChatId, message, AbortSignal.timeout(10_000)).catch(error => {
       console.warn('[telegram] Could not notify ADMIN_CHAT_ID.', error.message);
     });
-  }
-
-  loadFile(bot: Bot, file: FileLike): Promise<Buffer> {
-    return new Promise((resolve, reject) => {
-      bot.fileLoad(file, (error, buffer) => {
-        if (error || !buffer) reject(error ?? new Error('Telegram returned no file data.'));
-        else resolve(buffer);
-      });
-    });
-  }
-
-  async saveFile(bot: Bot, file: FileLike, fileName: fs.PathLike): Promise<void> {
-    await writeFile(fileName, await this.loadFile(bot, file));
   }
 
   async deleteUserData(chatId: number): Promise<void> {
