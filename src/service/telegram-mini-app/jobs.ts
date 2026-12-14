@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempFolder } from '../../config/constants';
+import { uploadLimitBytes } from '../media-limits';
 import { MeditationError } from '../meditations/meditation';
 import { VideoInputError } from '../interfaces/i-video.service';
 import BotError from '../telegram-bot/bot-error';
@@ -74,7 +75,7 @@ export class MiniAppJobs {
   }
 
   start(owner: number, kind: MiniAppJobKind, key: string, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>,
-        previewId?: string, audioBytes = 20 * 1024 * 1024) {
+        previewId?: string, audioBytes = uploadLimitBytes) {
     const existing = this.previous(owner, kind, key);
     if (existing) return existing;
     const live = [...this.entries.values()].filter(e => this.live(e));

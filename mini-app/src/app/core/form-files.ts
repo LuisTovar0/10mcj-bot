@@ -1,9 +1,9 @@
-export const uploadLimit = 20 * 1024 * 1024;
+import { emptyFile, uploadLimitBytes, uploadTooLarge } from "@mini-app/contracts";
 
 export function selectedFile(input: HTMLInputElement): File | undefined {
   const file = input.files?.[0];
-  if (file && (file.size === 0 || file.size > uploadLimit)) {
-    input.setCustomValidity(file.size ? "Escolhe um ficheiro até 20 MB." : "O ficheiro está vazio.");
+  if (file && (file.size === 0 || file.size > uploadLimitBytes)) {
+    input.setCustomValidity(file.size ? uploadTooLarge : emptyFile);
     input.reportValidity();
     return;
   }

@@ -1,24 +1,29 @@
-import { createCanvas, loadImage } from 'canvas';
 import { imageSize } from 'image-size';
+import sharp from 'sharp';
+import { emptyFile, photoLimitMegapixels, uploadLimitBytes, uploadTooLarge } from '../media-limits';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 
+const limitInputPixels = photoLimitMegapixels * 1_000_000;
+
 export async function normalizePhoto(file: Blob): Promise<Buffer> {
-  if (!file.size || file.size > 20 * 1024 * 1024)
-    throw new MiniAppError(400, 'Escolhe uma imagem com até 20 MB.');
+  if (!file.size) throw new MiniAppError(400, emptyFile);
+  if (file.size > uploadLimitBytes) throw new MiniAppError(413, uploadTooLarge);
   const bytes = Buffer.from(await file.arrayBuffer());
   try {
     const { type, width, height } = imageSize(bytes);
-    if ((type !== 'jpg' && type !== 'png') || !width || !height || width * height > 20_000_000)
-      throw new Error('Unsupported image');
-    const decoded = await loadImage(bytes);
-    const scale = Math.min(1, 2000 / Math.max(decoded.width, decoded.height));
-    const canvas = createCanvas(Math.max(1, Math.round(decoded.width * scale)), Math.max(1, Math.round(decoded.height * scale)));
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(decoded, 0, 0, canvas.width, canvas.height);
-    return canvas.toBuffer('image/jpeg', { quality: 0.9 });
-  } catch {
-    throw new MiniAppError(400, 'Escolhe uma imagem JPEG ou PNG válida, até 20 megapíxeis.');
+    if ((type !== 'jpg' && type !== 'png') || !width || !height) throw new Error('Unsupported image');
+    if (width * height > limitInputPixels)
+      throw new MiniAppError(400, `A resolução da imagem excede ${ photoLimitMegapixels } megapíxeis. Reduz a resolução e tenta novamente.`);
+
+    // Shrink during decoding instead of allocating a full-resolution canvas for large photos.
+    return await sharp(bytes, { limitInputPixels })
+        .autoOrient()
+        .resize(2000, 2000, { fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#fff' })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+  } catch (error) {
+    if (error instanceof MiniAppError) throw error;
+    throw new MiniAppError(400, 'Escolhe uma imagem JPEG ou PNG válida.');
   }
 }

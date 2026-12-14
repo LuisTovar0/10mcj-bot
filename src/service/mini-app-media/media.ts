@@ -8,9 +8,10 @@ import type { ThumbnailBackground } from '../../domain/simple-user';
 import { parseSeparatorColor, type ThumbnailStyle } from '../../domain/thumbnail-style';
 import type IVideoService from '../interfaces/i-video.service';
 import { mediaDirectory } from '../meditations/media';
+import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../media-limits';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
 import type MediaQuota from '../telegram-bot/media-quota';
-import { checkInputSize, downloadVideoInput, videoUpload } from '../telegram-bot/commands/video-files';
+import { downloadVideoInput, videoUpload } from '../telegram-bot/commands/video-files';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
 import { backgroundHash, backgroundLabel, coverDate, coverDateLabel, CoverPreferences } from '../thumbnail/cover-preferences';
@@ -126,9 +127,9 @@ export class MiniAppMedia {
                     authorize: Authorize): Promise<GeneratedMedia> {
     cancelled.throwIfAborted();
     await authorize();
-    checkInputSize('audio', input.audio.size);
-    checkInputSize('photo', input.photo.size);
-    if (!input.audio.size || !input.photo.size) throw new MiniAppError(400, 'Escolhe um áudio e uma foto.');
+    if (input.audio.size > uploadLimitBytes || input.photo.size > uploadLimitBytes)
+      throw new MiniAppError(413, uploadTooLarge);
+    if (!input.audio.size || !input.photo.size) throw new MiniAppError(400, emptyFile);
     const render = acquireVideoRenderer(this.renderer);
     if (!render) throw new MiniAppError(409, 'Está a ser criado outro vídeo. Tenta novamente daqui a pouco.');
     const signal = AbortSignal.any([ cancelled, AbortSignal.timeout(videoTimeoutMs) ]);

@@ -3,7 +3,8 @@ import { inject, Injectable, signal } from "@angular/core";
 import type {
   MiniAppFormatRequest, MiniAppFormattedText, MiniAppSession, MiniAppShare, MiniAppShareRequest,
 } from "@mini-app/contracts";
-import { firstValueFrom, tap } from "rxjs";
+import { emptyFile, uploadLimitBytes, uploadTooLarge } from "@mini-app/contracts";
+import { firstValueFrom } from "rxjs";
 
 import { TelegramWebApp } from "./telegram-web-app";
 
@@ -25,7 +26,7 @@ export class MiniAppApi {
   readonly expired = this.sessionExpired.asReadonly();
 
   session(): Promise<MiniAppSession> {
-    return this.post("session");
+    return this.handle(firstValueFrom(this.http.post<MiniAppSession>("/mini-app/api/session", null, this.options())));
   }
 
   format(body: MiniAppFormatRequest): Promise<MiniAppFormattedText> {
@@ -47,9 +48,14 @@ export class MiniAppApi {
   }
 
   post<T>(path: string, body?: object, key?: string): Promise<T> {
-    console.log('posting', path, body);
-    return this.handle(firstValueFrom(this.http.post<T>("/mini-app/api/" + path, body ?? null, this.options(key))
-        .pipe(tap(a => console.log(a)))));
+    if (body instanceof FormData) {
+      for (const value of body.values()) {
+        if (typeof value === "string") continue;
+        if (value.size > uploadLimitBytes) return Promise.reject(new MiniAppApiError(413, uploadTooLarge));
+        if (!value.size) return Promise.reject(new MiniAppApiError(400, emptyFile));
+      }
+    }
+    return this.handle(firstValueFrom(this.http.post<T>("/mini-app/api/" + path, body ?? null, this.options(key))));
   }
 
   private options(key?: string) {
@@ -70,7 +76,8 @@ export class MiniAppApi {
       }
       throw new MiniAppApiError(error.status, error.status === 0
           ? "Não foi possível contactar o bot. Verifica a ligação à internet."
-          : typeof detail?.error === "string" ? detail.error : "Não foi possível concluir o pedido.");
+          : typeof detail?.error === "string" ? detail.error
+              : error.status === 413 ? "Os dados excedem o limite do pedido." : "Não foi possível concluir o pedido.");
     }
   }
 }

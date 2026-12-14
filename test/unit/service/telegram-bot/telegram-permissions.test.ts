@@ -1,3 +1,5 @@
+import { createCanvas } from "canvas";
+import { imageSize } from "image-size";
 import { after, afterEach, before, beforeEach, describe, it } from "mocha";
 import moment from "moment";
 import assert from "node:assert/strict";
@@ -918,6 +920,21 @@ describe("Telegram permissions through Botgram", () => {
       renderer.createVideo = create;
       await mediaDirectory(retry => media.createVideo(adminId, files, retry, new AbortController().signal, async () => {}));
       assert.equal(quotaRepo.count(adminId, 'video', 'delivered'), 1);
+    });
+  });
+
+  it('resizes a 6544 × 4365 Mini App background before sending it to the AI cover provider', async () => {
+    await mediaDirectory(async dir => {
+      const { date, style } = await media.coverDefaults(editorId);
+      const jpeg = createCanvas(6544, 4365).toBuffer('image/jpeg');
+      const background = new File([new Uint8Array(jpeg)], 'fundo.jpg', { type: 'image/jpeg' });
+      await media.createCover(editorId, { date, style, title: 'Oração', background }, dir,
+          new AbortController().signal, async () => {});
+
+      assert.equal(aiRequests.length, 1);
+      const prepared = await aiRequests[0].background();
+      assert.deepEqual(imageSize(prepared), { type: 'jpg', width: 2000, height: 1334 });
+      assert.deepEqual(await media.coverBackground(editorId), prepared);
     });
   });
 

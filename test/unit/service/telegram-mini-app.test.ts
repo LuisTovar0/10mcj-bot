@@ -9,6 +9,7 @@ import type { MiniAppJob } from '../../../src/service/telegram-mini-app/contract
 import { maxUploadBytes } from '../../../src/service/telegram-mini-app/input';
 import { MiniAppJobs } from '../../../src/service/telegram-mini-app/jobs';
 import { MeditationError } from '../../../src/service/meditations/meditation';
+import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../../../src/service/media-limits';
 import { TelegramChatUnavailable, TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
 import { launchData, miniAppFixture, testEditor, testRecord } from '../../support/mini-app';
 
@@ -58,6 +59,39 @@ describe('[Unit] Mini App workflow API', () => {
     assert.equal((await outside.json()).capabilities.createVideo, false);
     assert.equal((await request('action', { id: 'pt_testar' })).status, 404);
     assert.equal((await request('meditations/audio', { date: testRecord.date }, { id: 17 })).status, 403);
+  });
+
+  it('accepts two 30 MB uploads in one request and rejects an oversized or empty file before starting work', async () => {
+    const createVideo = fixture.services.media.createVideo;
+    let calls = 0;
+    fixture.services.media.createVideo = async (id, inputs, ...rest) => {
+      calls++;
+      assert.equal(inputs.audio.size, uploadLimitBytes);
+      assert.equal(inputs.photo.size, uploadLimitBytes);
+      return createVideo(id, inputs, ...rest);
+    };
+
+    const bytes = new Uint8Array(uploadLimitBytes + 1);
+    const body = new FormData();
+    body.set('audio', new Blob([bytes]), 'audio.mp3');
+    body.set('photo', new Blob(['photo']), 'photo.jpg');
+    const oversized = await request('video', body);
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(await oversized.json(), { error: uploadTooLarge });
+
+    body.set('audio', new Blob(), 'audio.mp3');
+    const empty = await request('video', body);
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: emptyFile });
+    assert.deepEqual(fixture.services.jobs.list(testEditor), []);
+
+    const accepted = new Blob([bytes.subarray(0, uploadLimitBytes)]);
+    body.set('audio', accepted, 'audio.mp3');
+    body.set('photo', accepted, 'photo.jpg');
+    const response = await request('video', body);
+    assert.equal(response.status, 202);
+    assert.equal((await job((await response.json()).id)).state, 'ready');
+    assert.equal(calls, 1);
   });
 
   it('rejects invalid launch data before looking up access and enforces admission on every known route', async () => {

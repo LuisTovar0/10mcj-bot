@@ -1,3 +1,5 @@
+export { emptyFile, photoUploadHint, uploadLimitBytes, uploadLimitMb, uploadTooLarge, videoAudioLimitMinutes } from '../media-limits';
+
 export interface MiniAppCapabilities {
   previewAudio: boolean;
   publishChannel: boolean;
