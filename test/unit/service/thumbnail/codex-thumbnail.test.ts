@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { separatorColors, type ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
-import AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
+import { TagSuggestions } from "../../../../src/service/meditations/media";
+import AiThumbnailService, { selectThumbnailProvider } from "../../../../src/service/thumbnail/ai-thumbnail.service";
 import CodexThumbnailService from "../../../../src/service/thumbnail/providers/codex-thumbnail.service";
 
 const title = 'A oração: "Confia", com fé';
@@ -39,7 +40,7 @@ describe('Codex thumbnail jobs', function () {
     home = join(directory, 'home');
     temp = join(directory, 'jobs');
     examples = join(directory, 'thumbnail-examples');
-    executable = join(directory, 'codex-fixture');
+    executable = join(directory, 'codex');
     await mkdir(temp);
     await mkdir(examples);
     await Promise.all([
@@ -388,6 +389,35 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.equal(await readFile(auth, 'utf8'), '{"refreshed":true}');
     assert.ok((await readPasses()).every(pass => !pass.otherSecret && pass.hasLoginCache));
     await assertClean();
+  });
+
+  it('requires explicit opt-in for both Codex covers and meditation suggestions in every environment', () => {
+    for (const RUNNING_ENV of [ 'development', 'test', 'production' ]) {
+      const env = { RUNNING_ENV, CODEX_AUTH_JSON: authJson, PATH: directory };
+      for (const CODEX_ENABLED of [ undefined, 'false', 'invalid', 'true' ]) {
+        const settings = { ...env, CODEX_ENABLED };
+        const enabled = CODEX_ENABLED === 'true';
+        assert.equal(selectThumbnailProvider(settings).state, enabled ? 'enabled' : 'disabled');
+        assert.equal(new TagSuggestions(settings).textEnabled, enabled);
+      }
+    }
+  });
+
+  it('keeps tag and emoji generation unavailable with Codex disabled', async () => {
+    const suggestions = new TagSuggestions({ CODEX_ENABLED: 'false', CODEX_AUTH_JSON: authJson, PATH: directory });
+    const signal = new AbortController().signal;
+    await assert.rejects(suggestions.tags('text', [ { id: '1', name: 'Fé' } ], signal), { kind: 'tags' });
+    await assert.rejects(suggestions.emojis(title, 'text', signal), { kind: 'emojis' });
+    await assert.rejects(stat(join(directory, 'passes')), { code: 'ENOENT' });
+  });
+
+  it('still requires a valid Codex login when enabled', () => {
+    const env = { CODEX_ENABLED: 'true', PATH: directory };
+    assert.equal(selectThumbnailProvider(env).state, 'disabled');
+    assert.equal(new TagSuggestions(env).textEnabled, false);
+    const conflict = { ...env, CODEX_AUTH_JSON: authJson, CODEX_API_KEY: 'mock-key' };
+    assert.equal(selectThumbnailProvider(conflict).state, 'misconfigured');
+    assert.equal(new TagSuggestions(conflict).textEnabled, false);
   });
 
   it('reports missing, conflicting, malformed, and unsupported credentials', () => {

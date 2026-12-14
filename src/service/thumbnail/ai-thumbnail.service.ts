@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Service } from "typedi";
+import { codexCredentials } from "../../config/codex";
 import { filesFolder, tempFolder } from "../../config/constants";
 import { defaultThumbnailStyle, type ThumbnailStyle } from "../../domain/thumbnail-style";
-import ChatGptThumbnailProvider from "./providers/chatgpt-thumbnail.provider";
-import CodexThumbnailService from "./providers/codex-thumbnail.service";
 import type {
   AiThumbnailProvider, ThumbnailImage, ThumbnailState, ThumbnailText,
 } from "./interfaces/i-ai-thumbnail.provider";
+import ChatGptThumbnailProvider from "./providers/chatgpt-thumbnail.provider";
+import CodexThumbnailService from "./providers/codex-thumbnail.service";
 import { pngSignature, ThumbnailError, thumbnailLog } from "./thumbnail-job";
 
 const jobTimeoutMs = 8 * 60_000;
@@ -35,7 +36,7 @@ interface ThumbnailOptions {
 export function selectThumbnailProvider(env: NodeJS.ProcessEnv = process.env): AiThumbnailProvider {
   switch (env.AI_THUMBNAIL_PROVIDER?.trim() || 'codex') {
     case 'codex':
-      return new CodexThumbnailService({ authJson: env.CODEX_AUTH_JSON, apiKey: env.CODEX_API_KEY });
+      return new CodexThumbnailService(codexCredentials(env));
     case 'chatgpt-web':
       return new ChatGptThumbnailProvider(env.CHATGPT_SESSION_COOKIE);
     default:

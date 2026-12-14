@@ -172,9 +172,12 @@ and removes each job directory after delivery, cancellation, timeout, or failure
 
 ## AI thumbnail credentials
 
-Editors and the admin can use `/pt_img_ai` and the **Criar capa com IA** button when the selected
-provider has valid credentials. `chatgpt-web` currently does not work in headless Chromium, so do not
-select it for the bot. `AI_THUMBNAIL_PROVIDER=codex` uses the Codex CLI and is the default.
+Set `CODEX_ENABLED=true` and supply `CODEX_AUTH_JSON` to enable Codex cover generation and review,
+tag suggestions and emoji suggestions. Codex stays off in every environment unless explicitly
+enabled, even with credentials present. Local Whisper transcription works independently.
+
+`AI_THUMBNAIL_PROVIDER=codex` selects the default provider for `/pt_img_ai` and **Criar capa com IA**.
+The separate `chatgpt-web` provider currently fails in headless Chromium, so keep Codex selected.
 
 | Variable                 | Value                                                                                                                                                                                                     |
 |--------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -182,11 +185,11 @@ select it for the bot. `AI_THUMBNAIL_PROVIDER=codex` uses the Codex CLI and is t
 | `CODEX_AUTH_JSON`        | The complete Codex `auth.json` from a ChatGPT login, compacted to one line with `jq -c .`. The CLI reads and refreshes a private copy in the `bun` user's home.                                           |
 | `CODEX_API_KEY`          | API-billed Codex credentials. The pinned CLI requires a ChatGPT login for image generation.                                                                                                               |
 
-For **Docker Compose**, set the selector and the corresponding credential in the ignored `.env`
+For **Docker Compose**, set `CODEX_ENABLED=true` and the login credential in the ignored `.env`
 file used by the `bot` service. Wrap the credential value in single quotes so Compose preserves it
 literally. Recreate the bot with `docker compose up -d --force-recreate --no-deps bot`.
 
-For **standalone Docker**, set the selector and credential in `.production.env` and use
+For **standalone Docker**, set `CODEX_ENABLED=true` and the login credential in `.production.env` and use
 `docker run --env-file` as shown above. Put the credential directly after the variable's `=` since
 Docker's `--env-file` preserves outer quotes. Replace the container after updating the file.
 
@@ -203,7 +206,6 @@ whether the page asked for verification.
 - For `verification-required`, check ChatGPT in a regular browser for an interactive verification step.
 - For `access-denied`, the worker received HTTP 403 without a recognized verification prompt.
 
-Use `AI_THUMBNAIL_PROVIDER=codex` with current Codex credentials for thumbnail generation.
 [ChatGPT login verification](https://help.openai.com/en/articles/9889414-why-am-i-being-asked-to-verify-my-login)
 
 For **Codex**, use `CODEX_AUTH_JSON` and leave `CODEX_API_KEY` unset. The CLI writes `auth.json` with

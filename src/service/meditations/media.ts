@@ -3,6 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { codexCredentials } from '../../config/codex';
 import { tempFolder } from '../../config/constants';
 import { CodexThumbnailCli } from '../thumbnail/providers/codex-thumbnail-cli';
 import { isChatGptLoginCache } from '../thumbnail/providers/codex-thumbnail.service';
@@ -114,11 +115,12 @@ export class TagSuggestions {
   private readonly cli?: CodexThumbnailCli;
   readonly transcriptEnabled: boolean;
 
-  constructor() {
+  constructor(env: NodeJS.ProcessEnv = process.env) {
     this.transcriptEnabled = this.canTranscribe();
-    const auth = process.env.CODEX_AUTH_JSON;
-    if (auth && isChatGptLoginCache(auth) && which('codex')) {
-      this.cli = new CodexThumbnailCli(join(homedir(), '.10mcj-codex'), auth);
+    const { authJson: auth, apiKey } = codexCredentials(env);
+    if (auth && !apiKey?.trim() && isChatGptLoginCache(auth)) {
+      const executable = which('codex', { PATH: env.PATH });
+      if (executable) this.cli = new CodexThumbnailCli(join(homedir(), '.10mcj-codex'), auth, executable);
     }
   }
 
@@ -133,7 +135,7 @@ export class TagSuggestions {
   }
 
   get textEnabled() {
-    return !!this.cli && (process.env.RUNNING_ENV !== 'production' || process.env.MEDITATIONS_TAGS_VERIFIED === 'true');
+    return !!this.cli;
   }
 
   get enabled() {
@@ -167,7 +169,7 @@ export class TagSuggestions {
   private async structured<T>(property: string, schema: object, prompt: object, instructions: string, signal: AbortSignal,
                               validate: (result: unknown) => T, failure: 'tags' | 'emojis'): Promise<T> {
     const cli = this.cli;
-    if (!cli || !this.textEnabled) throw new MeditationError(failure);
+    if (!cli) throw new MeditationError(failure);
     try {
       return await mediaDirectory(async dir => {
         const schemaPath = join(dir, 'schema.json');

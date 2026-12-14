@@ -82,10 +82,13 @@ provider limitation has been fixed. Do not deploy this configuration while it re
 )
 ```
 
-For the default Codex provider, set `CODEX_AUTH_JSON` as a Fly secret.
-Stage a ChatGPT login cache from a trusted Codex installation with this Bash command.
+Codex is off by default, including on workers that already have credentials. To enable cover
+generation and review, tag suggestions and emoji suggestions together, stage `CODEX_ENABLED=true`
+and a ChatGPT login cache from a trusted Codex installation. Remove the obsolete
+`MEDITATIONS_TAGS_VERIFIED` setting when upgrading.
 
 ```sh
+FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets set --stage --app 10mcj-bot CODEX_ENABLED=true
 jq -cr '"CODEX_AUTH_JSON=" + tojson' "${CODEX_HOME:-$HOME/.codex}/auth.json" \
   | FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets import --stage --app 10mcj-bot
 ```
@@ -100,7 +103,7 @@ FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets unset --stage --app 10mcj-bot C
 Rotate the ChatGPT login secret before replacing the Machine if the current cache has refreshed.
 [AI thumbnail credentials](docker.md#ai-thumbnail-credentials)
 
-To switch a worker back to Codex, stage `AI_THUMBNAIL_PROVIDER=codex` with
+If the worker previously used `chatgpt-web`, also stage `AI_THUMBNAIL_PROVIDER=codex` with
 `FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets set --stage --app 10mcj-bot AI_THUMBNAIL_PROVIDER=codex`.
 Confirm the Codex login secret is current before deploying.
 
