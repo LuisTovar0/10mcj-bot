@@ -9,6 +9,7 @@ import { MiniAppSession } from "./core/mini-app-session";
 import { Results } from "./features/jobs/results";
 import { CoverForm, VideoForm } from "./features/media/media-forms";
 import { MeditationComposer } from "./features/meditation-composer/meditation-composer";
+import { Publisher } from "./features/publisher/publisher";
 import { MeditationsSite } from "./features/site/meditations-site";
 
 type MeditationOption = { id: MeditationOperation; label: string };
@@ -18,7 +19,7 @@ type MainMenuOption =
 
 @Component({
   selector: "app-workspace",
-  imports: [ MatButtonModule, MatMenuModule, MeditationComposer, CoverForm, VideoForm, MeditationsSite, Results ],
+  imports: [ MatButtonModule, MatMenuModule, MeditationComposer, CoverForm, VideoForm, MeditationsSite, Publisher, Results ],
   template: `
     @if (selected()) {
       <div class="actions">
@@ -29,6 +30,12 @@ type MainMenuOption =
       </div>
     }
     <h1 id="tool-heading" tabindex="-1" #viewHeading>{{ selected()?.label ?? "Ferramentas" }}</h1>
+    @if (sessionData()?.publisher; as publisher) {
+      @defer (when selected()?.id === "publisher") {
+        <app-publisher [hidden]="selected()?.id !== 'publisher'" [capabilities]="publisher"
+                       [podcastLabel]="sessionData()?.podcastLabel || 'Podcast'" [channel]="sessionData()?.channel" />
+      }
+    }
     @switch (selected()?.id) {
       @case ("textos") {
         @defer (on immediate) {
@@ -55,10 +62,13 @@ type MainMenuOption =
           <app-results [channel]="capabilities()?.publishChannel ? sessionData()?.channel : undefined" />
         }
       }
+      @case ("publisher") {
+      }
       @default {
         @if (selectedMeditation(); as meditation) {
           @defer (on immediate) {
             <app-meditations-site [operation]="meditation.id" [podcastLabel]="sessionData()?.podcastLabel"
+                                  [canEdit]="!!sessionData()?.publisher?.cms"
                                   [canCreateCover]="!!capabilities()?.createCover" />
           }
         } @else {
@@ -100,15 +110,16 @@ export class Workspace {
       { id: "textos", label: "Preparar textos" },
     ];
     if (caps?.previewAudio) options.push({ id: "audio", label: "Preparar áudio" });
+    const actions: MeditationOption[] = [];
+    if (this.sessionData()?.publisher) actions.push({ id: "publisher", label: "Publicar meditação" });
     if (caps?.meditations) {
-      const actions: MeditationOption[] = [
-        { id: "upcoming", label: "Próximas meditações" },
-        { id: "find", label: "Procurar por data" },
-        { id: "create", label: "Publicar meditação no site" },
-      ];
+      actions.push({ id: "upcoming", label: "Próximas meditações" }, { id: "find", label: "Procurar por data" });
+      if (!this.sessionData()?.publisher) actions.push({ id: "create", label: "Publicar meditação no site" });
       if (caps.suggestTags) actions.push({ id: "suggest", label: "Sugerir etiquetas" });
-      options.push({ id: "site", label: "Meditações do site", actions });
     }
+    if (actions.length) options.push({
+      id: "site", label: this.sessionData()?.publisher ? "Meditações" : "Meditações do site", actions,
+    });
     if (caps?.createCover) options.push({ id: "capa", label: "Criar capa com IA" });
     if (caps?.createVideo) options.push({ id: "video", label: "Criar vídeo" });
     options.push({ id: "resultados", label: "Resultados" });

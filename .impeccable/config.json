@@ -21,6 +21,15 @@
         ],
         "createdAt": "2026-12-10T16:25:48.859Z",
         "reason": "Agent verified both Angular image bindings are populated from object URLs for fetched or user-selected images."
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "mini-app/src/app/features/publisher/publisher.html"
+        ],
+        "createdAt": "2026-12-11T17:59:16.612Z",
+        "reason": "Verified dynamic Angular image sources. The selected image is gated by imageUrl(), and cover defaults only render after the background Blob URL is set."
       }
     ]
   }

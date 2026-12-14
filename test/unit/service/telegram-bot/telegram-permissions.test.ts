@@ -609,6 +609,22 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(replies.at(-1)!, /blacklisted/);
   });
 
+  it('opens the meditation publisher directly from the private editor menu', async () => {
+    const previous = process.env.MINI_APP_URL;
+    process.env.MINI_APP_URL = 'https://bot.example.test/mini-app';
+    try {
+      await whitelist.add(editorId);
+      await send(editorId, '/pt_meditacoes');
+      const publish = keyboard?.flat().find(item => item.text === 'Publicar meditação');
+      assert.deepEqual(publish, {
+        text: 'Publicar meditação', web_app: { url: 'https://bot.example.test/mini-app?view=publicar' },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.MINI_APP_URL;
+      else process.env.MINI_APP_URL = previous;
+    }
+  });
+
   it('lets editors suggest emojis from a meditation title and MP3 without site credentials', async () => {
     const workflows = MeditationWorkflows.prototype;
     const transcriptEnabled = Object.getOwnPropertyDescriptor(workflows, 'transcriptEnabled')!;
@@ -701,7 +717,9 @@ describe("Telegram permissions through Botgram", () => {
     const enabled = Object.getOwnPropertyDescriptor(TagSuggestions.prototype, 'enabled')!;
     const previousLabel = process.env.PODCAST_LABEL;
     let requestedDate = '';
-    const record = { date: '2031-02-01', id: '1', title: 'Título', author: 'Autor', assets: { image: true, audio: false } };
+    const record = {
+      date: '2031-02-01', id: '1', title: 'Título', author: 'Autor', assets: { image: true, audio: false },
+    };
     MeditationSite.prototype.upcoming = async () => [ record ];
     MeditationSite.prototype.findWithAssets = async date => ({
       ...record, date, assets: { image: true, audio: date !== record.date },
@@ -709,7 +727,7 @@ describe("Telegram permissions through Botgram", () => {
     MeditationSite.prototype.choices = async () => ({ authors: [], tags: [] });
     MeditationWorkflows.prototype.audio = async date => {
       requestedDate = date;
-      return { title: record.title, audio: new Blob(['fixture MP3'], { type: 'audio/mpeg' }) };
+      return { title: record.title, audio: new Blob([ 'fixture MP3' ], { type: 'audio/mpeg' }) };
     };
     YoutubeCatalog.prototype.check = async records => records.map(() => true);
     Object.defineProperty(TagSuggestions.prototype, 'enabled', { ...enabled, get: () => true });
@@ -940,7 +958,7 @@ describe("Telegram permissions through Botgram", () => {
   it('retains the web video after private delivery fails and respects the chat renderer lock', async () => {
     await whitelist.add(editorId);
     await mediaDirectory(async dir => {
-      const files = { audio: new Blob(['audio bytes']), photo: new Blob(['photo bytes']) };
+      const files = { audio: new Blob([ 'audio bytes' ]), photo: new Blob([ 'photo bytes' ]) };
       const signal = new AbortController().signal;
       let unpause!: () => void;
       const paused = new Promise<void>(resolve => { unpause = resolve; });
@@ -960,7 +978,7 @@ describe("Telegram permissions through Botgram", () => {
         await send(editorId, '/cancel');
         assert.equal(await memory.wholeConvo(editorId), null);
         assert.equal(signal.aborted, false);
-        for (const msg of ['/pt_video', audio, photo]) await send(adminId, msg);
+        for (const msg of [ '/pt_video', audio, photo ]) await send(adminId, msg);
         assert.match(replies.at(-1)!, /outro vídeo/);
         assert.equal(quotaRepo.count(adminId, 'video'), 0);
       } finally { unpause(); }
@@ -976,10 +994,10 @@ describe("Telegram permissions through Botgram", () => {
 
   it('recognizes when Telegram cannot deliver to the private chat', async () => {
     const telegram = new BotUtilsService();
-    for (const [status, description] of [
-      [400, "Bad Request: chat not found"],
-      [403, "Forbidden: bot was blocked by the user"],
-      [403, "Forbidden: bot can't initiate conversation with a user"],
+    for (const [ status, description ] of [
+      [ 400, "Bad Request: chat not found" ],
+      [ 403, "Forbidden: bot was blocked by the user" ],
+      [ 403, "Forbidden: bot can't initiate conversation with a user" ],
     ] as const) {
       mockFetch(async () => Response.json({ ok: false, description }, { status }));
       await assert.rejects(telegram.apiMethod("sendVideo", new FormData()), TelegramChatUnavailable);
@@ -989,7 +1007,7 @@ describe("Telegram permissions through Botgram", () => {
   it('retries a connection failure once with the complete MP3 and the original destination', async () => {
     const form = new FormData();
     form.set('chat_id', String(editorId));
-    form.set('audio', new Blob(['recording'], { type: 'audio/mpeg' }), 'meditacao.mp3');
+    form.set('audio', new Blob([ 'recording' ], { type: 'audio/mpeg' }), 'meditacao.mp3');
     let attempts = 0;
     mockFetch(async request => {
       const body = await request.formData();
@@ -1003,7 +1021,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('does not replay a media upload when Telegram may have received it', async () => {
-    for (const method of ['sendAudio', 'sendPhoto']) {
+    for (const method of [ 'sendAudio', 'sendPhoto' ]) {
       let attempts = 0;
       mockFetch(async request => {
         attempts++;
@@ -1017,7 +1035,7 @@ describe("Telegram permissions through Botgram", () => {
 
   it('releases web render capacity and its quota when cancelled, even if the encoder has produced an output', async () => {
     await mediaDirectory(async dir => {
-      const files = { audio: new Blob(['audio bytes']), photo: new Blob(['photo bytes']) };
+      const files = { audio: new Blob([ 'audio bytes' ]), photo: new Blob([ 'photo bytes' ]) };
       const controller = new AbortController();
       const create = renderer.createVideo;
       renderer.createVideo = async (...args) => {
@@ -1038,7 +1056,7 @@ describe("Telegram permissions through Botgram", () => {
     await mediaDirectory(async dir => {
       const { date, style } = await media.coverDefaults(editorId);
       const jpeg = createCanvas(6544, 4365).toBuffer('image/jpeg');
-      const background = new File([new Uint8Array(jpeg)], 'fundo.jpg', { type: 'image/jpeg' });
+      const background = new File([ new Uint8Array(jpeg) ], 'fundo.jpg', { type: 'image/jpeg' });
       await media.createCover(editorId, { date, style, title: 'Oração', background }, dir,
           new AbortController().signal, async () => {});
 
@@ -1055,7 +1073,9 @@ describe("Telegram permissions through Botgram", () => {
       const input = { date, style, backgroundHash, title: 'Oração' };
       const signal = new AbortController().signal;
       const background = new Uint8Array(await readFile(`${ filesFolder }/rapaz.jpg`));
-      const result = await media.createCover(editorId, { ...input, background: new Blob([background]) }, dir, signal, async () => {});
+      const result = await media.createCover(editorId, {
+        ...input, background: new Blob([ background ]),
+      }, dir, signal, async () => {});
       assert.equal(savedBackgrounds.get(editorId)?.kind, 'uploaded');
       assert.equal(quotaRepo.count(editorId, 'image', 'delivered'), 1);
       await result.deliver();

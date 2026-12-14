@@ -1,0 +1,376 @@
+<ng-template #status let-action>
+    @if (actionStatus(action); as result) {
+        @if (result.kind === "running") {
+            <div class="action-progress">
+                <app-task-progress [label]="result.label" [cancellable]="!!(result.cancelId || result.job?.cancellable)"
+                                   [cancelLabel]="'Cancelar · ' + result.label" (cancelTask)="cancelAction(action)" />
+                <span role="status">{{ result.label }}</span>
+            </div>
+        } @else {
+            <p class="feedback" [class.error]="result.error" role="status">{{ result.text }}</p>
+        }
+    }
+    @if (requestError(action); as message) {
+        <p class="error" role="alert">{{ message }}</p>
+    }
+</ng-template>
+<ng-template #sparkles>
+    <svg viewBox="0 0 24 24" class="action-icon" aria-hidden="true">
+        <path d="M12 2l1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9L12 2zM19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1-2.1-.9 2.1-.9L19 15z" />
+    </svg>
+</ng-template>
+
+@if (loading()) {
+    <app-task-progress label="A carregar rascunho" />
+} @else if (failedLoad()) {
+    <button matButton="outlined" type="button" (click)="load()">Tentar novamente</button>
+} @else if (draft(); as current) {
+    <div class="publisher">
+        <section class="summary" aria-labelledby="meditation-title">
+            <time [attr.datetime]="current.date">{{ current.date.split('-').reverse().join('/') }}</time>
+            <h2 id="meditation-title">{{ current.title }}</h2>
+            @if (current.audioName) {
+                <div class="asset-label">{{ current.audioName }}</div>
+            } @else {
+                <p class="hint">Áudio indisponível. Adiciona um ficheiro para transcrever, gerar vídeo ou enviar o
+                    áudio.</p>
+            }
+            @if (audioUrl()) {
+                <audio controls [src]="audioUrl()"></audio>
+            }
+            @if (mediaError()) {
+                <p class="error" role="alert">{{ mediaError() }}</p>
+                <button matButton type="button" (click)="retryMedia()">Recarregar ficheiros</button>
+            }
+            @if (editingDetails()) {
+                <form class="form-stack" (submit)="saveDetails($event, title.value, audio)">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Título</mat-label>
+                        <input matInput
+                               #title
+                               type="text"
+                               [value]="current.title"
+                               maxlength="255"
+                               required
+                               [readonly]="savingDetails()">
+                    </mat-form-field>
+                    <label class="file-field">{{ current.audioName ? "Substituir áudio" : "Adicionar áudio" }}
+                        <input #audio type="file" [disabled]="savingDetails()" (change)="validateFile(audio)"
+                               accept=".mp3,.ogg,.mp4,.opus,.m4a,audio/mpeg,audio/ogg,video/mp4,audio/opus,audio/mp4,audio/x-m4a">
+                    </label>
+                    <p class="hint">MP3, OGG, MP4, Opus ou M4A até {{ uploadLimitMb }} MB.
+                        Ao substituir o áudio, a transcrição e as sugestões geradas serão removidas.</p>
+                    @if (savingDetails()) {
+                        <app-task-progress label="A guardar rascunho" />
+                    } @else {
+                        <div class="actions">
+                            <button matButton="filled" type="submit">Guardar no rascunho</button>
+                            <button matButton type="button" (click)="editingDetails.set(false)">Cancelar</button>
+                        </div>
+                    }
+                </form>
+            } @else {
+                <div class="actions">
+                    <button matButton="outlined" type="button" (click)="editingDetails.set(true)">Editar título e
+                        áudio
+                    </button>
+                    @if (current.audioName) {
+                        <button matButton="outlined" type="button" (click)="action('audio')">Enviar MP3 para mim
+                        </button>
+                    }
+                    <button matButton type="button" (click)="reset()">Começar de novo</button>
+                </div>
+            }
+            <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'audio' }" />
+        </section>
+
+        <section class="publisher-section" aria-labelledby="content-title">
+            <h2 id="content-title">Conteúdo da meditação</h2>
+            <div class="form-stack">
+                @if (catalog(); as choices) {
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Autor da meditação</mat-label>
+                        <select matNativeControl #author (change)="selectAuthor(author.value)">
+                            <option value="" [selected]="!edits().author">Seleciona um autor</option>
+                            @for (choice of choices.authors; track choice.id) {
+                                <option [value]="choice.id"
+                                        [selected]="choice.id === edits().author?.id">{{ choice.name }}
+                                </option>
+                            }
+                        </select>
+                    </mat-form-field>
+                } @else if (capabilities().cms) {
+                    @if (catalogError(); as message) {
+                        <p class="hint">{{ message }}</p>
+                        <button matButton type="button" (click)="loadCatalog()">Recarregar autores e etiquetas</button>
+                    } @else {
+                        <app-task-progress label="A carregar autores e etiquetas" />
+                    }
+                }
+
+                <div>
+                    <button matButton="outlined" type="button" (click)="action('transcript')">Gerar transcrição</button>
+                    @if (!capabilities().transcript && !current.transcript) {
+                        <p class="hint">A transcrição está indisponível.</p>
+                    }
+                    <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'transcript' }" />
+                    @if (current.transcript; as transcript) {
+                        <details class="transcript">
+                            <summary>Ler transcrição</summary>
+                            <p>{{ transcript }}</p>
+                        </details>
+                    }
+                </div>
+
+                @if (catalog(); as choices) {
+                    <div>
+                        <div class="field-with-action">
+                            <app-meditation-tags [options]="choices.tags" [selected]="edits().tags"
+                                                 (selectedChange)="change('tags', $event)" />
+                            <button matIconButton
+                                    type="button"
+                                    matTooltip="Gerar etiquetas com IA"
+                                    aria-label="Gerar etiquetas com IA"
+                                    (click)="action('tags')">
+                                <ng-container [ngTemplateOutlet]="sparkles" />
+                            </button>
+                        </div>
+                        <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'tags' }" />
+                    </div>
+                }
+
+                <div>
+                    <label class="file-field">Imagem da meditação
+                        <input type="file"
+                               #photo
+                               accept="image/jpeg,image/png"
+                               (click)="allowUpload()"
+                               (change)="upload(photo)">
+                    </label>
+                    <p class="hint">{{ photoUploadHint }}</p>
+                    <button class="generate-image" matButton="outlined" type="button" aria-haspopup="dialog"
+                            (click)="action('image')">
+                        Gerar imagem com IA
+                    </button>
+                    @if (!capabilities().image) {
+                        <p class="hint">A geração de imagens está indisponível.</p>
+                    }
+                    <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'image' }" />
+                    @if (imageUrl()) {
+                        <figure>
+                            <img [src]="imageUrl()" alt="Imagem selecionada para a meditação">
+                            <figcaption class="asset-label">{{ current.image?.name }}</figcaption>
+                        </figure>
+                    }
+                    @if (current.image) {
+                        <button matButton="outlined" type="button" (click)="action('photo')">Enviar imagem para mim
+                        </button>
+                        <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'photo' }" />
+                    }
+                </div>
+
+                <div class="action-row">
+                    <div>
+                        <button matButton="filled" type="button" (click)="action('cms')">
+                            {{ current.cmsId ? 'Atualizar no site' : 'Publicar no site' }}
+                        </button>
+                        @if (comparing()) {
+                            <app-task-progress label="A comparar com o site" />
+                        } @else if (cmsNotice()) {
+                            <p role="status" class="feedback">{{ cmsNotice() }}</p>
+                        } @else if (!finished('cms') && siteRequirement(); as message) {
+                            <p class="hint">{{ message }}</p>
+                        }
+                        @if (!comparing() && !cmsNotice()) {
+                            <ng-container [ngTemplateOutlet]="status"
+                                          [ngTemplateOutletContext]="{ $implicit: 'cms' }" />
+                        }
+                    </div>
+                    <div>
+                        <button matButton="outlined" type="button" (click)="action('video')">
+                            Gerar vídeo
+                        </button>
+                        @if (!current.image) {
+                            <p class="hint">Seleciona a imagem para o vídeo.</p>
+                        }
+                        <p class="hint">O áudio tem de ter menos de {{ videoAudioLimitMinutes }} minutos.</p>
+                        <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'video' }" />
+                        @if (current.actions.video?.jobId) {
+                            <button matButton type="button" (click)="results()">Ver resultados</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="publisher-section" aria-labelledby="podcast-title">
+            <h2 id="podcast-title">{{ podcastLabel() }}</h2>
+            @if (!capabilities().podcast) {
+                <p class="hint">A publicação de episódios está indisponível.</p>
+            } @else if (finished('podcast')) {
+                <p class="hint">Não é possível enviar novamente este episódio.</p>
+            } @else if (checking()) {
+                <app-task-progress label="A verificar episódios desta data" />
+            } @else if (podcast()?.occupied === true) {
+                <p class="hint">Já existe um episódio para esta data.</p>
+            } @else if (podcastNotice()) {
+                <p class="hint">{{ podcastNotice() }}</p>
+                <button matButton type="button" (click)="checkPodcast()">Verificar novamente</button>
+            } @else if (!current.audioName) {
+                <p class="hint">Adiciona o áudio da meditação para publicar o episódio.</p>
+            } @else if (podcast()?.occupied === false && current.actions.podcast?.state !== 'running') {
+                <button matButton="outlined" type="button" (click)="action('podcast')">
+                    {{ podcast()?.scheduledAt ? 'Agendar em ' : 'Publicar em ' }}{{ podcastLabel() }}
+                </button>
+            }
+            <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'podcast' }" />
+            @if (current.actions.podcast?.state === 'failed' && capabilities().podcast && !checking() && !podcastNotice()) {
+                <button matButton type="button" (click)="checkPodcast()">Atualizar disponibilidade</button>
+            }
+        </section>
+
+        <section class="publisher-section" aria-labelledby="messages-title">
+            <h2 id="messages-title">Mensagens</h2>
+            <div class="form-stack">
+                <div class="field-with-action">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Emojis</mat-label>
+                        <input matInput
+                               #emojis
+                               [value]="edits().emojis"
+                               maxlength="64"
+                               (input)="change('emojis', emojis.value)">
+                    </mat-form-field>
+                    <button matIconButton
+                            type="button"
+                            matTooltip="Gerar emojis com IA"
+                            aria-label="Gerar emojis com IA"
+                            (click)="action('emojis')">
+                        <ng-container [ngTemplateOutlet]="sparkles" />
+                    </button>
+                </div>
+                @if (current.actions.emojis?.emojiOptions; as options) {
+                    <div class="emoji-options" role="group" aria-label="Sugestões de emojis">
+                        @for (option of options; track option) {
+                            <button matButton="outlined" type="button" [attr.aria-label]="'Usar e copiar ' + option"
+                                    (click)="chooseEmojis(option, emojis)">{{ option }}
+                            </button>
+                        }
+                    </div>
+                }
+                @if (emojiError(); as message) {
+                    <p class="error" role="alert">{{ message }}</p>
+                } @else if (!current.transcript && capabilities().emojis) {
+                    <p class="hint">Gera a transcrição para sugerir emojis.</p>
+                }
+                <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'emojis' }" />
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>Subtítulo (opcional)</mat-label>
+                    <input matInput
+                           #subtitle
+                           [value]="edits().subtitle"
+                           maxlength="1024"
+                           (input)="change('subtitle', subtitle.value)">
+                </mat-form-field>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>Ligação do YouTube (opcional)</mat-label>
+                    <input matInput
+                           #youtube
+                           type="url"
+                           [value]="edits().youtube"
+                           maxlength="2048"
+                           (input)="change('youtube', youtube.value)">
+                </mat-form-field>
+                @if (youtubeError(); as message) {
+                    <p class="error" role="alert">{{ message }}</p>
+                }
+            </div>
+
+            <div class="message-previews">
+                @let text = preview();
+                <section aria-labelledby="telegram-preview">
+                    <h3 id="telegram-preview">Pré-visualização para Telegram</h3>
+                    <div class="message">
+                        <p>{{ text.date }}</p>
+                        <p><strong>{{ text.title }}</strong>
+                            @if (text.subtitle) {
+                                <br><em>{{ text.subtitle }}</em>
+                            }
+                        </p>
+                        <p>
+                            @if (text.youtube) {
+                                <a [href]="text.youtube" target="_blank" rel="noopener noreferrer">▶ YouTube</a>
+                            }
+                            <a [href]="infoUrl" target="_blank" rel="noopener noreferrer">🌐 +Info</a>
+                        </p>
+                    </div>
+                    <button matButton="outlined" type="button" (click)="action('telegram')">Publicar no Telegram
+                    </button>
+                    @if (!capabilities().telegram) {
+                        <p class="hint">O canal de Telegram está indisponível.</p>
+                    } @else if (captionError(); as message) {
+                        <p class="error">{{ message }}</p>
+                    }
+                    <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'telegram' }" />
+                </section>
+                <section aria-labelledby="whatsapp-preview">
+                    <div class="preview-heading">
+                        <h3 id="whatsapp-preview">Mensagem para WhatsApp</h3>
+                        <button matIconButton
+                                type="button"
+                                matTooltip="Copiar mensagem"
+                                aria-label="Copiar mensagem para WhatsApp"
+                                (click)="copy()">
+                            <svg viewBox="0 0 24 24" class="action-icon" aria-hidden="true">
+                                <path d="M9 8h11v13H9zM15 5V3H4v13h2" />
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="message whatsapp">{{ text.whatsapp }}</div>
+                    @if (manualCopy()) {
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Texto para copiar</mat-label>
+                            <textarea matInput #copySource readonly rows="5" [value]="text.whatsapp"></textarea>
+                        </mat-form-field>
+                    }
+                </section>
+            </div>
+        </section>
+    </div>
+} @else {
+    <form class="form-stack" novalidate (submit)="begin($event, date.value, title.value, audio)">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always">
+            <mat-label>Data da meditação</mat-label>
+            <input matInput #date type="date" [value]="tomorrow" required>
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Título</mat-label>
+            <input matInput #title type="text" maxlength="255" required>
+        </mat-form-field>
+        <label class="file-field">Áudio da meditação
+            <input #audio
+                   type="file"
+                   accept=".mp3,.ogg,.mp4,.opus,.m4a,audio/mpeg,audio/ogg,video/mp4,audio/opus,audio/mp4,audio/x-m4a"
+                   required
+                   aria-describedby="publisher-audio-formats"
+                   (change)="validateFile(audio)">
+        </label>
+        <p id="publisher-audio-formats" class="hint">MP3, OGG, MP4, Opus ou M4A até {{ uploadLimitMb }} MB.
+            Depois de confirmar, só podes alterar a data começando um novo rascunho.</p>
+        <button matButton="filled" type="submit" aria-label="Confirmar data, título e áudio">
+            @if (sending()) {
+                <app-task-progress label="A guardar rascunho" [size]="18" />
+            } @else {
+                Confirmar data, título e áudio
+            }
+        </button>
+    </form>
+}
+
+@if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+}
+@if (saveError()) {
+    <p class="error" role="alert">{{ saveError() }}</p>
+    <button matButton type="button" (click)="retrySave()">Guardar alterações</button>
+}

@@ -7,7 +7,9 @@ import {
 import { podcastLabel } from '../../meditations/podcast';
 import { getMeditationWorkflows } from '../../meditations/workflows';
 import { checkTelegramAttachmentSize, readTelegramAttachment } from '../attachments';
-import { type BotMenu, menuButton, miniAppToolUrl, type MiniAppUploadView, type RegisterMenuAction, startWorkflow } from '../bot-menu';
+import {
+  type BotMenu, menuButton, miniAppToolUrl, type MiniAppUploadView, type RegisterMenuAction, startWorkflow,
+} from '../bot-menu';
 import type IBotUtilsService from '../interfaces/i-bot-utils.service';
 import type { Convo, default as IConvoMemoryService } from '../interfaces/i-convo-memory.service';
 import type IListsService from '../interfaces/i-lists.service';
@@ -15,7 +17,8 @@ import type { PrivateChatUpdate } from '../telegram-user-id';
 import type { InlineKeyboardButton, Message } from '../types/model';
 
 type Step = 'menu' | 'list' | 'getDate' | 'imageDate' | 'photo' | 'imageReview' | 'publishDate'
-    | 'title' | 'author' | 'tags' | 'audio' | 'publishPhoto' | 'publishReview' | 'mp3' | 'emojisTitle' | 'emojisMp3' | 'transcribing';
+    | 'title' | 'author' | 'tags' | 'audio' | 'publishPhoto' | 'publishReview' | 'mp3' | 'emojisTitle' | 'emojisMp3'
+    | 'transcribing';
 
 export interface MeditationDraft {
   step: Step;
@@ -76,9 +79,13 @@ export class MeditationCommands {
   constructor(private convos: IConvoMemoryService, private lists: IListsService, private api: IBotUtilsService,
               private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
+  private get publisherUrl() {
+    return miniAppToolUrl('publicar');
+  }
+
   private get emojiSuggestionsEnabled() { return this.workflows.transcriptEnabled && this.workflows.textEnabled; }
 
-  get enabled() { return this.workflows.enabled || this.emojiSuggestionsEnabled; }
+  get enabled() { return this.workflows.enabled || !!this.publisherUrl || this.emojiSuggestionsEnabled; }
 
   cancel(id: number) { this.jobs.get(id)?.abort(); }
 
@@ -95,7 +102,9 @@ export class MeditationCommands {
         rows.push([ menuButton('Alterar imagem', 'pt_med_image') ]);
       }
       if (this.emojiSuggestionsEnabled) rows.push([ menuButton('Sugerir emojis com IA', 'pt_med_emojis') ]);
-      if (this.workflows.enabled) rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ]);
+      const url = this.publisherUrl;
+      if (url) rows.push([ { text: 'Publicar meditação', web_app: { url } } ]);
+      else if (this.workflows.enabled) rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ]);
       rows.push(cancel);
       if (isWorkflow(current)) {
         this.cancel(msg.chat.id);
@@ -133,7 +142,7 @@ export class MeditationCommands {
         await menu.prompt(msg.chat.id, convo, 'Envia o título da meditação para sugerir emojis.');
       });
     }
-    if (!this.workflows.enabled) return;
+    if (!this.workflows.enabled && !this.publisherUrl) return;
 
     action('pt_med_list', [ 'menu' ], async (msg, convo, draft) => {
       draft.records = await this.workflows.upcoming();
@@ -153,6 +162,13 @@ export class MeditationCommands {
       await menu.prompt(msg.chat.id, convo, datePrompt);
     });
     action('pt_med_publish', [ 'menu' ], async (msg, convo, draft) => {
+      const url = this.publisherUrl;
+      if (url) {
+        await menu.send(msg.chat.id, 'Abre a aplicação para preparar e publicar a meditação.',
+            [ [ { text: 'Publicar meditação', web_app: { url } } ] ]);
+        await this.convos.delete(msg.chat.id);
+        return;
+      }
       Object.assign(draft, await this.workflows.choices());
       draft.step = 'publishDate';
       await menu.prompt(msg.chat.id, convo, datePrompt);

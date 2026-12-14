@@ -1,0 +1,144 @@
+.publisher {
+  display: grid;
+  gap: 1.8rem;
+}
+
+.summary, .message {
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+  background: var(--mat-sys-surface-container-low);
+  padding: 1rem;
+}
+
+.summary {
+  display: grid;
+  justify-items: start;
+  gap: .45rem;
+  overflow-wrap: anywhere;
+}
+
+.summary h2, .publisher-section h2, .preview-heading h3 {
+  margin: 0;
+}
+
+.publisher-section > h2 {
+  margin-bottom: .85rem;
+}
+
+.summary audio, .summary .form-stack {
+  width: 100%;
+  min-width: 0;
+}
+
+.summary, .summary .form-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.asset-label {
+  color: var(--mat-sys-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.field-with-action, .preview-heading {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.field-with-action > :first-child, .preview-heading h3 {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-with-action button, .preview-heading button {
+  flex: 0 0 auto;
+}
+
+.emoji-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.emoji-options button {
+  font-size: 1.25rem;
+  letter-spacing: normal;
+}
+
+.action-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.action-progress {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 3rem;
+}
+
+.transcript {
+  margin-block-start: .65rem;
+}
+
+.transcript summary {
+  cursor: pointer;
+}
+
+.transcript p, .whatsapp {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+figure {
+  margin: .75rem 0;
+}
+
+figure img {
+  max-width: 100%;
+  max-height: 16rem;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.generate-image {
+  margin-block-start: .75rem;
+  width: 100%;
+}
+
+.action-row, .message-previews {
+  display: grid;
+  gap: 1rem;
+}
+
+.message-previews {
+  margin-block-start: 1rem;
+}
+
+.message {
+  margin-block: .45rem .7rem;
+  overflow-wrap: anywhere;
+}
+
+.message p:last-child {
+  margin-bottom: 0;
+}
+
+.message p:first-child {
+  margin-top: 0;
+}
+
+.message a + a {
+  margin-inline-start: .5rem;
+}
+
+@media (min-width: 44rem) {
+  .action-row, .message-previews {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
