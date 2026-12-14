@@ -6,6 +6,7 @@ import { Service } from "typedi";
 import { filesFolder } from "../config/constants";
 import type IVideoService from "./interfaces/i-video.service";
 import { VideoInputError } from "./interfaces/i-video.service";
+import { videoAudioLimitSeconds, videoAudioTooLong } from "./media-limits";
 
 const exec = promisify(execFile);
 const animation = join(filesFolder, 'animation.mp4');
@@ -44,17 +45,19 @@ export default class FfmpegService implements IVideoService {
     try {
       const intro = await duration(animation, 'v:0', signal);
       // Decode once, including MP3 gapless trimming. Container/Telegram durations can include encoder padding.
+      // Stop decoding shortly after the cutoff. The decoded track still determines whether the input fits.
       let seconds: number;
       try {
         await run('ffmpeg', [ ...decode, 'mp3,mov,aac,ogg,flac,wav,matroska', '-i', audio,
           '-map', '0:a:0', '-map_metadata', '-1', '-af', 'asetpts=N/SR/TB', '-ar', '48000', '-ac', '2',
-          '-c:a', 'aac', '-b:a', '96k', '-movie_timescale', '48000', track ], signal);
+          '-t', String(videoAudioLimitSeconds + 1), '-c:a', 'aac', '-b:a', '96k', '-movie_timescale', '48000', track ], signal);
         seconds = await duration(track, 'a:0', signal);
       } catch (error) {
         signal.throwIfAborted();
         if (error.code === 'ENOENT') throw error;
         throw new VideoInputError('audio', 'Não consegui ler o áudio. Envia outro ficheiro de áudio.');
       }
+      if (seconds >= videoAudioLimitSeconds) throw new VideoInputError('audio', videoAudioTooLong);
       if (seconds <= intro) {
         throw new VideoInputError('audio', 'O áudio termina durante a animação. Envia um áudio mais longo (pelo menos 11 segundos).');
       }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import FfmpegService from "../../../src/service/ffmpeg.service";
 import { VideoInputError } from "../../../src/service/interfaces/i-video.service";
+import { videoAudioLimitSeconds, videoAudioTooLong } from "../../../src/service/media-limits";
 
 const exec = promisify(execFile);
 const renderer = new FfmpegService();
@@ -34,6 +35,22 @@ describe('Local meditation videos', function () {
   function render(signal = new AbortController().signal) {
     return renderer.createVideo(audio, photo, output, signal);
   }
+
+  it('rejects decoded audio at and above 20 minutes before decoding the photo', async () => {
+    audio = join(dir, 'audio.flac');
+    for (const [ seconds, input ] of [
+      [ videoAudioLimitSeconds - 0.001, 'photo' ],
+      [ videoAudioLimitSeconds, 'audio' ],
+      [ videoAudioLimitSeconds + 1, 'audio' ],
+    ] as const) {
+      await exec('ffmpeg', [ '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono',
+        '-t', String(seconds), '-c:a', 'flac', audio ]);
+      // The absent photo proves that audio just below the limit proceeds to image validation.
+      await assert.rejects(render(), (error: unknown) => error instanceof VideoInputError && error.input === input &&
+          (input === 'photo' || error.message === videoAudioTooLong));
+      assert.deepEqual(await readdir(dir), [ 'audio.flac' ]);
+    }
+  });
 
   async function frame(input: string, index: number, fit = false) {
     const padding = fit ? 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,' : '';
