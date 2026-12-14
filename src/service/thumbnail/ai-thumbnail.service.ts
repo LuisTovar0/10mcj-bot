@@ -24,7 +24,7 @@ interface ThumbnailRequest extends ThumbnailText {
 
 type ThumbnailResult = ({ status: 'ready' } & ThumbnailImage) | { status: 'failed' };
 type StartResult = { status: 'started'; result: Promise<ThumbnailResult> }
-    | { status: 'busy' | 'missing-tag' | Exclude<ThumbnailState, 'enabled'> };
+    | { status: 'busy' | Exclude<ThumbnailState, 'enabled'> };
 
 interface ThumbnailOptions {
   files?: string;
@@ -58,7 +58,6 @@ export default class AiThumbnailService {
     if (this.state !== 'enabled') return { status: this.state };
     const special = request.style?.template === 'special';
     const specialTag = special ? request.specialTag?.trim() || null : null;
-    if (special && specialTag === null) return { status: 'missing-tag' };
     if (this.running) return { status: 'busy' };
     this.running = true;
     return { status: 'started', result: this.generate(request, specialTag).finally(() => { this.running = false; }) };

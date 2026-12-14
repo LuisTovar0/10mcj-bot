@@ -2,6 +2,7 @@ import type { BunRequest } from 'bun';
 import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
 import { join } from 'node:path';
+import { separatorColors } from '../../domain/thumbnail-style';
 import type { MiniAppMedia } from '../mini-app-media/media';
 import { formatMeditation, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
@@ -81,6 +82,19 @@ function formattedText(input: Record<string, unknown>, checkPreview: boolean) {
   return { values, result };
 }
 
+function coverInput(body: Record<string, unknown>) {
+  const { layout } = body;
+  if (layout !== 'vertical' && layout !== 'horizontal') invalid('Revê a disposição da capa.');
+  const specialTag = body.specialTag == null || (typeof body.specialTag === 'string' && !body.specialTag.trim())
+      ? null : stringField(body.specialTag, 255);
+  return {
+    style: { layout, template: specialTag ? 'special' : 'regular', separatorColor: stringField(body.separatorColor, 32) },
+    specialTag,
+    background: body.background ? mediaFile(body.background, 'imagem') : undefined,
+    backgroundHash: body.background ? undefined : stringField(body.backgroundHash, 128),
+  } as const;
+}
+
 async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, userId: number, dir: string,
                           signal: AbortSignal, authorize: () => Promise<void>, svc: MiniAppServices): Promise<JobOutput> {
   const siteSignal = AbortSignal.any([ signal, AbortSignal.timeout(kind === 'meditations/suggest' ? 25 * 60_000 : 120_000) ]);
@@ -109,15 +123,8 @@ async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, u
     case 'video': {
       let artifact;
       if (kind === 'cover') {
-        const { layout, template } = body;
-        if ((layout !== 'vertical' && layout !== 'horizontal') || (template !== 'regular' && template !== 'special'))
-          invalid('Revê o modelo da capa.');
         artifact = await svc.media.createCover(userId, {
-          title: stringField(body.title), date: dateField(body.date),
-          style: { layout, template, separatorColor: stringField(body.separatorColor, 32) },
-          specialTag: body.specialTag ? stringField(body.specialTag) : undefined,
-          background: body.background ? mediaFile(body.background, 'imagem') : undefined,
-          backgroundHash: body.background ? undefined : stringField(body.backgroundHash, 128),
+          ...coverInput(body), title: stringField(body.title), date: dateField(body.date),
         }, dir, signal, authorize);
       } else {
         artifact = await svc.media.createVideo(userId, {
@@ -270,7 +277,7 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
     '/jobs/:jobId/retry-delivery': post(withJob((entry, userId) => json(svc.jobs.retryDelivery(userId, entry.view.id)))),
     '/cover/defaults': get(withFeature('createCover', async (_, userId) => {
       const { style, ...defaults } = await svc.media.coverDefaults(userId);
-      return json({ ...defaults, ...style });
+      return json({ ...defaults, ...style, separatorColors });
     })),
     '/cover/background': get(withFeature('createCover', (request, userId) => coverBackground(request, svc, userId))),
     // The CMS lookup (up to 22s) precedes the podcast check (up to 60s).

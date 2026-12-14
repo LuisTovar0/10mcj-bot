@@ -108,11 +108,15 @@ export default class ThumbnailCommands {
       registerMenuAction(`thumbnail_${ field }_back`, async msg => {
         const workflow = await this.activeThumbnail(msg);
         if (workflow?.data.thumbnail.step !== field) return;
-        const draft = workflow.data.thumbnail;
-        if (field === 'tag' && !draft.specialTag && draft.style) draft.style.template = 'regular';
         await this.showReview(menu, msg.chat.id, workflow);
       }, false);
     }
+    registerMenuAction('thumbnail_tag_clear', async msg => {
+      const workflow = await this.activeThumbnail(msg);
+      if (workflow?.data.thumbnail.step !== 'tag') return;
+      workflow.data.thumbnail.specialTag = null;
+      await this.showReview(menu, msg.chat.id, workflow);
+    }, false);
   }
 
   async handleInput(bot: Bot, menu: BotMenu, msg: PrivateChatUpdate,
@@ -214,8 +218,10 @@ export default class ThumbnailCommands {
     let text = prompt;
     if (field === 'color') rows.push([ menuButton('Amarela', 'thumbnail_yellow'), menuButton('Azul', 'thumbnail_blue') ]);
     if (field === 'date') text += `\nData atual: ${ moment.utc(workflow.data.thumbnail.date, draftDateFormat, true).format(inputDateFormat) }`;
-    const backLabel = field === 'tag' && !workflow.data.thumbnail.specialTag ? 'Usar regular' : 'Voltar à revisão';
-    const back = field === 'date' || field === 'color' || field === 'tag' ? [ menuButton(backLabel, `thumbnail_${ field }_back`) ] : [];
+    if (field === 'tag' && workflow.data.thumbnail.specialTag)
+      rows.push([ menuButton('Limpar etiqueta', 'thumbnail_tag_clear') ]);
+    const back = field === 'date' || field === 'color' || field === 'tag'
+        ? [ menuButton('Voltar à revisão', `thumbnail_${ field }_back`) ] : [];
     rows.push([ ...back, menuButton('Cancelar tarefa', 'cancel') ]);
     await menu.updateThumbnailMenu(chatId, workflow, text, rows,
         photo && { bytes: photo, hash: backgroundHash(photo) });
@@ -244,11 +250,6 @@ export default class ThumbnailCommands {
       return;
     }
     const style = draft.style;
-    if (style?.template === 'special' && !draft.specialTag) {
-      await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
-      return;
-    }
-
     const review = thumbnailReview({
       title: draft.title,
       date: coverDateLabel(draft.date),
@@ -319,10 +320,6 @@ export default class ThumbnailCommands {
       return;
     }
     const confirmedStyle = { ...(style ?? defaultThumbnailStyle) };
-    if (confirmedStyle.template === 'special' && !specialTag?.trim()) {
-      await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
-      return;
-    }
     const slot = await this.quota.reserve(sender.id, 'image');
     if (slot.status === 'denied') {
       await this.showReview(menu, chatId, workflow, photo,
@@ -346,14 +343,10 @@ export default class ThumbnailCommands {
 
     if (job.status !== 'started') {
       await this.quota.release(reservation);
-      if (job.status === 'missing-tag') {
-        await this.promptForDraftField(menu, chatId, workflow, 'tag', undefined, photo);
-      } else {
-        const notice = job.status === 'busy'
-            ? 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.'
-            : this.aiUnavailableMessage(job.status);
-        await this.showReview(menu, chatId, workflow, photo, notice);
-      }
+      const notice = job.status === 'busy'
+          ? 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.'
+          : this.aiUnavailableMessage(job.status);
+      await this.showReview(menu, chatId, workflow, photo, notice);
       return;
     }
 

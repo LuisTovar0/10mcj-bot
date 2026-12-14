@@ -249,14 +249,25 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.match(review.prompt, /sample 2 \(attachment 4\)/);
   });
 
-  it('requires a nonblank special tag before starting and withholds covers with missing or incorrect badge lettering', async () => {
+  it('generates the special template without a badge when the tag is blank', async () => {
+    const style: ThumbnailStyle = { layout: 'vertical', template: 'special', separatorColor: separatorColors.blue };
+    await setSteps([
+      { png: 'red.png' }, { review: { ...good, observedSpecialTag: 'ESPECIAL' } },
+      { png: 'green.png' }, { review: good },
+    ]);
+    assert.equal((await job(createService(), style, '   ')).status, 'ready');
+    const attempts = await readPasses();
+    assert.equal(attempts.length, 4);
+    for (const { prompt } of attempts) {
+      assert.match(prompt, /Use the special template\. Omit the special badge\./);
+      assert.ok(prompt.includes(JSON.stringify({ title, date, specialTag: null })));
+    }
+    await assertClean();
+  });
+
+  it('withholds covers with missing or incorrect badge lettering when a tag is supplied', async () => {
     const style: ThumbnailStyle = { layout: 'vertical', template: 'special', separatorColor: separatorColors.blue };
     const service = createService();
-    for (const tag of [ null, '   ' ]) {
-      assert.deepEqual(service.start({
-        title, date, style, specialTag: tag, acknowledge: assert.fail, background: assert.fail,
-      }), { status: 'missing-tag' });
-    }
     await setSteps([
       { png: 'red.png' }, { review: good },
       { png: 'green.png' }, { review: { ...good, observedSpecialTag: 'ESPECIAL' } },

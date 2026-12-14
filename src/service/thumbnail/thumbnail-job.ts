@@ -39,16 +39,20 @@ export function matchingSampleNumbers({ referencePaths, style }: ThumbnailProvid
   return matching.length ? matching : all;
 }
 
-export function thumbnailStylePrompt({ style, referencePaths, guidePath }: ThumbnailProviderRequest): string {
+export function thumbnailStylePrompt({
+                                       style, specialTag, referencePaths, guidePath,
+                                     }: ThumbnailProviderRequest): string {
+  const { template, layout, separatorColor } = style;
+  const badge = template === 'special' && specialTag
+      ? 'Add a small red badge above the title. Set its lettering to the supplied specialTag verbatim.'
+      : 'Omit the special badge.';
   return [
     `There are ${ referencePaths.length } numbered style samples. Preserve the requested layout, template and separator color even when adapting a sample.`,
-    style.layout === 'horizontal'
+    layout === 'horizontal'
         ? 'Use a horizontal separator with the text panel below it in the landscape frame.'
         : 'Use a vertical separator with the text panel beside the photo in the landscape frame.',
-    style.template === 'special'
-        ? 'Use the special template with a small red badge above the title. Set its lettering to the supplied specialTag verbatim.'
-        : 'Use the regular template without a special badge.',
-    `Set the separator line color to ${ JSON.stringify(style.separatorColor) }.`,
+    `Use the ${ template } template. ${ badge }`,
+    `Set the separator line color to ${ JSON.stringify(separatorColor) }.`,
     guidePath && 'The last attachment, instructions.jpg, is the design guide. Apply its typography, alignment and watermark guidance. Exclude the guide itself and its text from the artwork and sample selection.',
   ].filter(Boolean).join('\n');
 }

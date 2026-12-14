@@ -101,6 +101,25 @@ describe('[Unit] Mini App workflow API', () => {
     assert.deepEqual(await match.json(), testRecord);
   });
 
+  it('chooses the cover template from the trimmed tag even when a client sends a previous template', async () => {
+    const defaults = await (await request('cover/defaults', undefined, { method: 'GET' })).json();
+    for (const tag of [undefined, '   ', '  Advento  ']) {
+      const body = new FormData();
+      body.set('title', testRecord.title);
+      body.set('date', testRecord.date);
+      body.set('layout', defaults.layout);
+      body.set('separatorColor', defaults.separatorColors.yellow);
+      body.set('backgroundHash', defaults.backgroundHash);
+      body.set('template', tag?.trim() ? 'regular' : 'special');
+      if (tag !== undefined) body.set('specialTag', tag);
+      const { id } = await (await request('cover', body)).json();
+      assert.equal((await job(id)).state, 'ready');
+    }
+    assert.deepEqual(fixture.covers.map(({ style, specialTag }) => [style.template, specialTag]), [
+      ['regular', null], ['regular', null], ['special', 'Advento'],
+    ]);
+  });
+
   it('only serves the configured podcast label and meditation lookups to editors', async () => {
     const previous = process.env.PODCAST_LABEL;
     try {

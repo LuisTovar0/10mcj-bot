@@ -14,7 +14,9 @@ import type MediaQuota from '../telegram-bot/media-quota';
 import { videoUpload } from '../telegram-bot/commands/video-files';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
-import { backgroundHash, backgroundLabel, coverDate, coverDateLabel, CoverPreferences } from '../thumbnail/cover-preferences';
+import {
+  backgroundHash, backgroundLabel, coverDate, coverDateLabel, CoverPreferences,
+} from '../thumbnail/cover-preferences';
 import { normalizePhoto } from './photo';
 import { acquireVideoRenderer, videoTimeoutMs } from './video-render';
 
@@ -22,16 +24,18 @@ export interface CoverInput {
   title: string;
   date: string;
   style: ThumbnailStyle;
-  specialTag?: string;
+  specialTag?: string | null;
   background?: Blob;
   backgroundHash?: string;
 }
 
 type Authorize = () => Promise<void>;
+
 interface GeneratedMedia {
   path: string;
   name: string;
   type: string;
+
   deliver(): Promise<void>;
 }
 
@@ -52,7 +56,7 @@ export class MiniAppMedia {
 
   private async savedCover(id: number, cancelled?: AbortSignal) {
     const timeout = AbortSignal.timeout(30_000);
-    const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
+    const signal = cancelled ? AbortSignal.any([ cancelled, timeout ]) : timeout;
     const defaults = await this.preferences.defaults(id, file => readTelegramAttachment(this.telegram, 'photo', file, signal));
     if (!defaults.background) throw new MiniAppError(503, 'A imagem de fundo não está disponível.');
     return { style: defaults.style, ...defaults.background };
@@ -60,7 +64,9 @@ export class MiniAppMedia {
 
   async coverDefaults(id: number) {
     const { style, source, photo } = await this.savedCover(id);
-    return { date: coverDate(), style, backgroundHash: backgroundHash(photo), backgroundLabel: backgroundLabel(source) };
+    return {
+      date: coverDate(), style, backgroundHash: backgroundHash(photo), backgroundLabel: backgroundLabel(source),
+    };
   }
 
   async coverBackground(id: number): Promise<Buffer> {
@@ -76,12 +82,12 @@ export class MiniAppMedia {
     if (!moment.utc(input.date, 'YYYY-MM-DD', true).isValid() || input.date.startsWith('0000'))
       throw new MiniAppError(400, 'Escolhe uma data válida.');
     const separatorColor = parseSeparatorColor(input.style?.separatorColor ?? '');
-    if (!separatorColor || !['regular', 'special'].includes(input.style?.template) || !['horizontal', 'vertical'].includes(input.style?.layout))
+    if (!separatorColor || ![ 'regular', 'special' ].includes(input.style?.template) || ![ 'horizontal', 'vertical' ].includes(input.style?.layout))
       throw new MiniAppError(400, 'Escolhe um modelo, orientação e cor válidos.');
     const style = { ...input.style, separatorColor };
     const specialTag = style.template === 'special' ? input.specialTag?.trim() || null : null;
-    if (style.template === 'special' && (!specialTag || specialTag.length > 255))
-      throw new MiniAppError(400, 'Escreve a etiqueta especial, até 255 caracteres.');
+    if (specialTag && specialTag.length > 255)
+      throw new MiniAppError(400, 'A etiqueta especial pode ter até 255 caracteres.');
 
     let photo: Buffer;
     let source: ThumbnailBackground;
@@ -98,6 +104,7 @@ export class MiniAppMedia {
         title, date: coverDateLabel(input.date), style, specialTag, signal,
         acknowledge: authorize, background: async () => photo,
       });
+      if (job.status === 'busy') throw new MiniAppError(409, 'Já está a ser criada uma capa com IA. Tenta novamente daqui a pouco.');
       if (job.status !== 'started') throw new MiniAppError(409, 'A criação de capas está indisponível. Tenta novamente mais tarde.');
       const result = await job.result;
       signal.throwIfAborted();
@@ -106,14 +113,16 @@ export class MiniAppMedia {
       const path = join(dir, name);
       await writeFile(path, result.png, { mode: 0o600, flag: 'wx' });
       const caption = result.quality === 'below-target' ? 'A melhor capa gerada ficou abaixo do objetivo de qualidade.' : undefined;
-      return { path, name, type: 'image/png', deliver: async () => {
-        const form = new FormData();
-        form.set('photo', await openAsBlob(path, { type: 'image/png' }), name);
-        form.set('chat_id', String(id));
-        if (caption) form.set('caption', caption);
-        await authorize();
-        await this.telegram.apiMethod('sendPhoto', form, AbortSignal.timeout(120_000));
-      } };
+      return {
+        path, name, type: 'image/png', deliver: async () => {
+          const form = new FormData();
+          form.set('photo', await openAsBlob(path, { type: 'image/png' }), name);
+          form.set('chat_id', String(id));
+          if (caption) form.set('caption', caption);
+          await authorize();
+          await this.telegram.apiMethod('sendPhoto', form, AbortSignal.timeout(120_000));
+        },
+      };
     });
     await this.preferences.save(id, source, style, source.kind === 'uploaded' ? photo : undefined);
     return result;
@@ -138,11 +147,13 @@ export class MiniAppMedia {
         await writeFile(audio, input.audio.stream(), { mode: 0o600, flag: 'wx', signal });
         await writeFile(photo, input.photo.stream(), { mode: 0o600, flag: 'wx', signal });
         const seconds = await render.render(audio, photo, path, signal);
-        return { path, name, type: 'video/mp4', deliver: async () => {
-          const form = await videoUpload(id, path, seconds);
-          await authorize();
-          await this.telegram.apiMethod('sendVideo', form, AbortSignal.timeout(120_000));
-        } };
+        return {
+          path, name, type: 'video/mp4', deliver: async () => {
+            const form = await videoUpload(id, path, seconds);
+            await authorize();
+            await this.telegram.apiMethod('sendVideo', form, AbortSignal.timeout(120_000));
+          },
+        };
       });
     } finally {
       render.release();

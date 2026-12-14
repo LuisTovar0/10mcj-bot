@@ -57,6 +57,7 @@ export interface MiniAppCoverDefaults {
   layout: 'horizontal' | 'vertical';
   template: 'regular' | 'special';
   separatorColor: string;
+  separatorColors: { blue: string; yellow: string };
   backgroundHash: string;
   backgroundLabel: string;
 }

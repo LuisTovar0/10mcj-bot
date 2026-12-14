@@ -1213,6 +1213,9 @@ describe("Telegram permissions through Botgram", () => {
     const firstCreate = button('CRIAR IMAGEM');
     await press(adminId, button('Usar horizontal'));
     await press(adminId, button('Usar especial'));
+    assert.match(replies.at(-1)!, /Modelo: Horizontal\nEtiqueta de dia especial: <i>\(vazia\)<\/i>/);
+    assert.ok(button('CRIAR IMAGEM'));
+    await press(adminId, button('Alterar etiqueta'));
     assert.match(replies.at(-1)!, /Envia o texto da etiqueta especial/);
     await send(adminId, '   ');
     await send(adminId, photo);
@@ -1258,18 +1261,22 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(generated.specialTag, 'Festa de São José');
     await nextUpload;
     await send(adminId, '/pt_img_ai Outra capa');
-    assert.match(replies.at(-1)!, /Envia o texto da etiqueta especial/);
-    assert.ok(!keyboard?.flat().some(key => key.text === 'CRIAR IMAGEM'));
-    await press(adminId, button('Usar regular'));
+    assert.match(replies.at(-1)!, /Modelo: Horizontal\nEtiqueta de dia especial: <i>\(vazia\)<\/i>/);
+    await press(adminId, button('Alterar etiqueta'));
+    await press(adminId, button('Voltar à revisão'));
+    assert.ok(button('Usar regular'));
     await press(adminId, button('Cancelar'));
     await send(adminId, '/pt_img_ai');
     await send(adminId, 'Nova capa com IA');
+    await press(adminId, button('Alterar etiqueta'));
     await send(adminId, 'Advento');
     assert.match(replies.at(-1)!, /Modelo: Horizontal\nEtiqueta de dia especial: Advento\nLinha separadora: #aa33ff/);
-    await press(adminId, button('Usar regular'));
+    await press(adminId, button('Alterar etiqueta'));
+    await press(adminId, button('Limpar etiqueta'));
     assert.match(replies.at(-1)!, /Modelo: Horizontal\nEtiqueta de dia especial: <i>\(vazia\)<\/i>/);
     await press(adminId, button('CRIAR IMAGEM'));
     assert.equal(aiRequests.at(-1)?.specialTag, null);
+    assert.equal(aiRequests.at(-1)?.style?.template, 'special');
 
     await whitelist.add(editorId);
     await send(editorId, '/pt_img_ai Outra conta');
@@ -1281,6 +1288,7 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(replies.at(-1)!, /Título: Título &amp; &lt;exemplo&gt;/);
     assert.match(replies.at(-1)!, /Etiqueta de dia especial: <i>\(vazia\)<\/i>/);
     await press(adminId, button('Usar especial'));
+    await press(adminId, button('Alterar etiqueta'));
     await send(adminId, 'Dia & <Festa>');
     assert.match(replies.at(-1)!, /Etiqueta de dia especial: Dia &amp; &lt;Festa&gt;/);
     assert.doesNotMatch(replies.at(-1)!, /<i>/);
@@ -1635,6 +1643,7 @@ describe("Telegram permissions through Botgram", () => {
 
     await send(adminId, '/pt_img_ai Capa demorada');
     await press(adminId, button('Usar especial'));
+    await press(adminId, button('Alterar etiqueta'));
     await send(adminId, 'Páscoa');
     await press(adminId, button('Alterar imagem'));
     await send(adminId, photo);
@@ -1666,6 +1675,7 @@ describe("Telegram permissions through Botgram", () => {
     savedStyles.set(adminId, { ...previousStyle });
     failUpload = true;
     await send(adminId, '/pt_img_ai Capa com IA');
+    await press(adminId, button('Alterar etiqueta'));
     await send(adminId, 'Pentecostes');
     await press(adminId, button('Usar horizontal'));
     await press(adminId, button('Cor da linha'));
