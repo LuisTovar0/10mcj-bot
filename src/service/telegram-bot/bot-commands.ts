@@ -17,6 +17,7 @@ const meditationCommands = {
   pt_med_list: { description: 'Lista as meditações por publicar.', role: 'editor' },
   pt_med_get: { description: 'Obtém uma meditação por data.', role: 'editor' },
   pt_med_suggest: { description: 'Sugere etiquetas para uma meditação.', role: 'editor' },
+  pt_med_emojis: { description: 'Sugere emojis para uma meditação com IA.', role: 'editor' },
   pt_med_image: { description: 'Altera a imagem de uma meditação.', role: 'editor' },
   pt_med_publish: { description: 'Prepara a publicação no site.', role: 'editor' },
   pt_med_tomorrow: { description: 'Obtém a meditação de amanhã.', role: 'editor' },

@@ -609,6 +609,89 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(replies.at(-1)!, /blacklisted/);
   });
 
+  it('lets editors suggest emojis from a meditation title and MP3 without site credentials', async () => {
+    const workflows = MeditationWorkflows.prototype;
+    const transcriptEnabled = Object.getOwnPropertyDescriptor(workflows, 'transcriptEnabled')!;
+    const textEnabled = Object.getOwnPropertyDescriptor(workflows, 'textEnabled')!;
+    const { transcript, emojis } = workflows;
+    const previousEnv = new Map([ 'MEDITATIONS_URL', 'MINI_APP_URL' ].map(key => [ key, process.env[key] ]));
+    const calls: string[][] = [];
+    const options = [ '🙏🕊️', '🌿📖', '❤️🌅🤲', '💡🎧🌱🫶', '🕯️🤫' ];
+    const sent: { text: string; reply_markup?: { inline_keyboard: InlineKeyboardButton[][] } }[] = [];
+    try {
+      for (const key of previousEnv.keys()) delete process.env[key];
+      Object.defineProperty(workflows, 'transcriptEnabled', { ...transcriptEnabled, get: () => true });
+      Object.defineProperty(workflows, 'textEnabled', { ...textEnabled, get: () => true });
+      workflows.transcript = async audio => {
+        calls.push([ await audio.text() ]);
+        return 'Transcrição da meditação';
+      };
+      workflows.emojis = async (title, transcript) => {
+        calls.push([ title, transcript ]);
+        return options;
+      };
+      const withEmojiSuggestions = botgram(testEnv.BOT_TOKEN, { autodetect: false });
+      withEmojiSuggestions.stop();
+      const callMethod = bot.callMethod;
+      withEmojiSuggestions.callMethod = (method, parameters, callback) => {
+        if (method === 'sendMessage') sent.push(parameters as typeof sent[number]);
+        callMethod(method, parameters, callback);
+      };
+      bot = withEmojiSuggestions;
+      registerBot(testEnv.CHANNEL);
+
+      await send(visitorId, '/pt');
+      assert.doesNotMatch(replies.at(-1)!, /\/pt_med_emojis\b/);
+      await send(visitorId, '/pt_med_emojis');
+      assert.match(replies.at(-1)!, /approved editors/);
+      await whitelist.add(editorId);
+      await send(editorId, '/pt');
+      assert.match(replies.at(-1)!, /\/pt_med_emojis\b/);
+      assert.doesNotMatch(replies.at(-1)!, /\/pt_med_publish\b/);
+      await send(editorId, '/pt_meditacoes');
+      await press(editorId, button('Sugerir emojis com IA'));
+      assert.match(replies.at(-1)!, /Envia o título/);
+      await send(editorId, '/cancel');
+      assert.equal(await memory.exists(editorId), false);
+
+      await send(editorId, '/pt_med_emojis');
+      assert.match(replies.at(-1)!, /Envia o título/);
+      await send(editorId, '  A verdadeira paz  ');
+      assert.match(replies.at(-1)!, /MP3/);
+      await send(editorId, { audio: { file_id: 'ogg', mime_type: 'audio/ogg', duration: 1 } });
+      assert.match(replies.at(-1)!, /Envia um ficheiro MP3/);
+
+      const originalDownload = downloadFile;
+      downloadFile = async id => id === 'too-big'
+          ? new Response('audio', { headers: { 'content-length': String(telegramDownloadLimitBytes + 1) } })
+          : originalDownload(id);
+      await send(editorId, { audio: { ...audio.audio, file_id: 'too-big' } });
+      await eventually(() => replies.at(-1)!.includes('descarregar ficheiros até 20 MB'));
+      assert.deepEqual(calls, []);
+
+      const beforeAudio = sent.length;
+      await send(editorId, audio);
+      await eventually(() => replies.at(-1) === options.at(-1));
+      const [ progress, ...suggestions ] = sent.slice(beforeAudio);
+      assert.match(progress.text, /transcrever/);
+      assert.deepEqual(suggestions.map(message => message.text), options);
+      assert.ok(suggestions.slice(0, -1).every(message => !message.reply_markup));
+      assert.ok(button('Meditações'));
+      assert.deepEqual(downloadedFiles, [ 'too-big', 'audio' ]);
+      assert.deepEqual(calls, [ [ 'audio bytes' ], [ 'A verdadeira paz', 'Transcrição da meditação' ] ]);
+      assert.equal(await memory.exists(editorId), false);
+    } finally {
+      Object.defineProperty(workflows, 'transcriptEnabled', transcriptEnabled);
+      Object.defineProperty(workflows, 'textEnabled', textEnabled);
+      workflows.transcript = transcript;
+      workflows.emojis = emojis;
+      for (const [ key, value ] of previousEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   it('starts meditation commands directly and preserves other active drafts', async () => {
     const upcoming = MeditationSite.prototype.upcoming;
     const findWithAssets = MeditationSite.prototype.findWithAssets;

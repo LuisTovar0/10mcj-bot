@@ -15,7 +15,7 @@ import type { PrivateChatUpdate } from '../telegram-user-id';
 import type { InlineKeyboardButton, Message } from '../types/model';
 
 type Step = 'menu' | 'list' | 'getDate' | 'imageDate' | 'photo' | 'imageReview' | 'publishDate'
-    | 'title' | 'author' | 'tags' | 'audio' | 'publishPhoto' | 'publishReview' | 'mp3' | 'transcribing';
+    | 'title' | 'author' | 'tags' | 'audio' | 'publishPhoto' | 'publishReview' | 'mp3' | 'emojisTitle' | 'emojisMp3' | 'transcribing';
 
 export interface MeditationDraft {
   step: Step;
@@ -76,7 +76,9 @@ export class MeditationCommands {
   constructor(private convos: IConvoMemoryService, private lists: IListsService, private api: IBotUtilsService,
               private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
-  get enabled() { return this.workflows.enabled; }
+  private get emojiSuggestionsEnabled() { return this.workflows.transcriptEnabled && this.workflows.textEnabled; }
+
+  get enabled() { return this.workflows.enabled || this.emojiSuggestionsEnabled; }
 
   cancel(id: number) { this.jobs.get(id)?.abort(); }
 
@@ -86,10 +88,15 @@ export class MeditationCommands {
       const current = await this.convos.wholeConvo(msg.chat.id);
       await this.lists.ensureEditor(msg, isWorkflow(current));
       const convo: Workflow = { command: 'pt_meditacoes', data: { meditation: { step: 'menu', page: 0 } } };
-      const rows = [ [ menuButton('Meditações por publicar', 'pt_med_list') ], [ menuButton('Obter meditação', 'pt_med_get') ] ];
-      if (this.workflows.suggestionsEnabled) rows.push([ menuButton('Sugerir etiquetas', 'pt_med_suggest') ]);
-      rows.push([ menuButton('Alterar imagem', 'pt_med_image') ]);
-      rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ], cancel);
+      const rows: InlineKeyboardButton[][] = [];
+      if (this.workflows.enabled) {
+        rows.push([ menuButton('Meditações por publicar', 'pt_med_list') ], [ menuButton('Obter meditação', 'pt_med_get') ]);
+        if (this.workflows.suggestionsEnabled) rows.push([ menuButton('Sugerir etiquetas', 'pt_med_suggest') ]);
+        rows.push([ menuButton('Alterar imagem', 'pt_med_image') ]);
+      }
+      if (this.emojiSuggestionsEnabled) rows.push([ menuButton('Sugerir emojis com IA', 'pt_med_emojis') ]);
+      if (this.workflows.enabled) rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ]);
+      rows.push(cancel);
       if (isWorkflow(current)) {
         this.cancel(msg.chat.id);
         await this.convos.delete(msg.chat.id);
@@ -119,6 +126,14 @@ export class MeditationCommands {
           if (!isWorkflow(convo) || !steps.includes(convo.data.meditation.step)) return menu.send(id, inactive, back);
           await this.guarded(id, menu, () => work(msg, convo, convo.data.meditation));
         });
+
+    if (this.emojiSuggestionsEnabled) {
+      action('pt_med_emojis', [ 'menu' ], async (msg, convo, draft) => {
+        draft.step = 'emojisTitle';
+        await menu.prompt(msg.chat.id, convo, 'Envia o título da meditação para sugerir emojis.');
+      });
+    }
+    if (!this.workflows.enabled) return;
 
     action('pt_med_list', [ 'menu' ], async (msg, convo, draft) => {
       draft.records = await this.workflows.upcoming();
@@ -224,8 +239,13 @@ export class MeditationCommands {
         return prompt('Envia o título da meditação.');
       }
       case 'title':
+      case 'emojisTitle':
         if (!text || text.length > 255) return prompt('Envia um título com 1 a 255 caracteres.');
         draft.title = text;
+        if (draft.step === 'emojisTitle') {
+          draft.step = 'emojisMp3';
+          return prompt(`Envia a meditação em MP3 ${ attachmentHint }.`);
+        }
         draft.step = 'author';
         return this.showPage(id, menu, convo);
       case 'author':
@@ -257,6 +277,7 @@ export class MeditationCommands {
         draft.step = draft.step === 'publishPhoto' ? 'publishReview' : 'imageReview';
         return this.review(id, menu, convo);
       case 'audio':
+      case 'emojisMp3':
       case 'mp3': {
         if (msg.type !== 'audio' && msg.type !== 'document') return prompt('Envia o ficheiro de áudio.');
         const suggesting = draft.step !== 'audio';
@@ -350,12 +371,15 @@ export class MeditationCommands {
   private async startSuggestions(msg: PrivateChatUpdate, menu: BotMenu, convo: Workflow, file: string) {
     const id = msg.chat.id;
     const draft = convo.data.meditation;
-    if (!this.workflows.suggestionsEnabled) throw new MeditationError('tags');
+    const forEmojis = draft.step === 'emojisMp3';
+    if (forEmojis ? !this.emojiSuggestionsEnabled : !this.workflows.suggestionsEnabled) {
+      throw new MeditationError(forEmojis ? 'emojis' : 'tags');
+    }
     if (this.jobs.size) throw new MeditationError('busy');
     const controller = new AbortController();
     const signal = AbortSignal.any([ controller.signal, AbortSignal.timeout(25 * 60_000) ]);
     this.jobs.set(id, controller);
-    convo.data.meditation.step = 'transcribing';
+    draft.step = 'transcribing';
     try {
       await menu.prompt(id, convo, 'Estou a transcrever a meditação. Podes usar /cancel.');
     } catch (error) {
@@ -363,27 +387,37 @@ export class MeditationCommands {
       throw error;
     }
     const run = async () => {
-      let result: string;
+      let messages: string[];
       try {
-        const names = await this.workflows.suggest(await this.download(file, 'audio', signal), signal);
-        result = 'Etiquetas sugeridas para revisão\n' + names.join('\n');
+        const audio = await this.download(file, 'audio', signal);
+        if (forEmojis) {
+          const transcript = await this.workflows.transcript(audio, signal);
+          signal.throwIfAborted();
+          messages = await this.workflows.emojis(draft.title!, transcript, signal);
+        } else {
+          const names = await this.workflows.suggest(audio, signal);
+          messages = [ 'Etiquetas sugeridas para revisão\n' + names.join('\n') ];
+        }
       } catch (error) {
         if (error instanceof VideoInputError) {
           return this.inChat(id, async () => {
             if (controller.signal.aborted || await this.convos.wholeConvo(id) !== convo) return;
             await this.lists.ensureEditor(msg, true);
             this.jobs.delete(id);
-            draft.step = 'mp3';
+            draft.step = forEmojis ? 'emojisMp3' : 'mp3';
             await menu.attachmentPrompt(id, convo, error, uploadView(draft.step));
           });
         }
-        result = error instanceof MeditationError ? error.message : 'Não consegui sugerir etiquetas.';
+        messages = [ error instanceof MeditationError ? error.message
+            : forEmojis ? 'Não consegui sugerir emojis.' : 'Não consegui sugerir etiquetas.' ];
       }
       await this.inChat(id, async () => {
         if (controller.signal.aborted || await this.convos.wholeConvo(id) !== convo) return;
         await this.lists.ensureEditor(msg, true);
         await this.convos.delete(id);
-        await menu.send(id, result, back);
+        for (const [ index, message ] of messages.entries()) {
+          await menu.send(id, message, index === messages.length - 1 ? back : []);
+        }
       });
     };
     void run().catch(() => {}).finally(() => {
