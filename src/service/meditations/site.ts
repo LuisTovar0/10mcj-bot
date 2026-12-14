@@ -1,5 +1,10 @@
-import { type Choice, displayDate, type Meditation, type MeditationAssets, MeditationError, parseDate } from './meditation';
-import { type Credentials, formValues, podcastPath, required, Session } from './session';
+import { uploadLimitBytes } from '../media-limits';
+import { cmsFields, type CmsField, type CmsSelection } from '../telegram-mini-app/contracts';
+import { type CmsDraft, type CmsPost, compareCms, selectedCmsFields } from './cms';
+import {
+  type Choice, displayDate, type Meditation, type MeditationAssets, MeditationError, parseDate,
+} from './meditation';
+import { type Credentials, formValues, loginPath, podcastPath, required, Session } from './session';
 
 const categoriesPath = '/pt/admin/category';
 const newPath = podcastPath + '/new';
@@ -14,6 +19,7 @@ interface Creation {
   author: Choice;
   tags: Choice[];
   audio: Blob;
+  image?: Blob;
 }
 
 class AuthorizationFailure {
@@ -82,6 +88,12 @@ function audioSource(element: Element, url: string) {
 function audioPlayer(element: ParentNode, url: string) {
   const src = element.querySelector('audio[src], audio source[src]')?.getAttribute('src');
   return src ? new URL(src, url).href : undefined;
+}
+
+function imageSource(element: ParentNode) {
+  const field = element.querySelector('[data-property="image"], [data-column="image"], .field-image, .field-vich_image, .field-vichimage');
+  const href = field?.querySelector('a[href]:has(img), a[download][href], a[href*=".jpg" i], a[href*=".png" i]')?.getAttribute('href');
+  return href && !href.startsWith('#') ? href : field?.querySelector('img[src]')?.getAttribute('src');
 }
 
 export function detailAudio(doc: Document, url: string): string {
@@ -221,6 +233,109 @@ export class MeditationSite {
     })));
   }
 
+  private async readPost(session: Session, date: string) {
+    const row = await this.byDate(session, date);
+    if (!row) return null;
+    const { record, assets } = row;
+    const detail = podcastPath + '/' + record.id;
+    const sources = await session.html(detail, (doc, url) => {
+      if (new URL(url).pathname !== detail) throw new MeditationError('changed');
+      let audio = row.audio;
+      if (!audio && assets.audio !== false) {
+        try { audio = detailAudio(doc, url); } catch (error) {
+          if (!(error instanceof MeditationError && error.kind === 'audio')) throw error;
+        }
+      }
+      const image = imageSource(doc);
+      return { audio, image: image && new URL(image, url).href };
+    });
+    const download = async (kind: 'audio' | 'image') => {
+      const src = sources[kind];
+      if (assets[kind] === false) return;
+      if (!src) return assets[kind] ? null : undefined;
+      // A failed download is not evidence that the site needs a replacement file.
+      const result = await session.request(src, kind === 'audio' ? 50 * 1024 * 1024 : uploadLimitBytes);
+      if (result.status === 404) return null;
+      if (result.status !== 200 || !result.bytes.length || new URL(result.url).pathname === loginPath)
+        throw new MeditationError('unavailable');
+      return new Blob([ new Uint8Array(result.bytes) ]);
+    };
+    const audio = await download('audio');
+    const image = await download('image');
+    const path = detail + '/edit';
+    return this.readForm(session, path, form => {
+      const editor = this.editor(session, form);
+      const { values, authors, tags } = editor;
+      if (formDate(String(values.get(fields.date))) !== date) throw new MeditationError('changed');
+      const author = values.get(fields.author);
+      const post: CmsPost = {
+        id: record.id, date, title: session.label(String(required(values.get(fields.title)))),
+        author: author ? required(authors.find(item => item.id === author)) : null,
+        tags: values.getAll(fields.tags).map(id => required(tags.find(item => item.id === id))), audio, image,
+      };
+      return { post, editor, path };
+    });
+  }
+
+  cmsPost(date: string, signal: AbortSignal) {
+    return this.operation(async session => (await this.readPost(session, date))?.post ?? null, signal);
+  }
+
+  private editor(session: Session, form: HTMLFormElement) {
+    const date = required(form.querySelector<HTMLInputElement>(`[name="${ fields.date }"]`));
+    required(form.querySelector(`[name="${ fields.title }"]`));
+    const values = formValues(form);
+    values.delete('Podcast[audioFile][delete]');
+    values.delete('Podcast[imageFile][delete]');
+    return {
+      values, iso: date.type === 'date', authors: options(form, fields.author, session),
+      tags: options(form, fields.tags, session),
+      audio: !!form.querySelector(`input[type=file][name="${ fields.audio }"]`),
+      image: !!form.querySelector(`input[type=file][name="${ fields.image }"]`),
+    };
+  }
+
+  private writeFields(editor: ReturnType<MeditationSite['editor']>, input: Creation | CmsDraft, selected: Set<CmsField>) {
+    const { values, authors, tags } = editor;
+    const available = (item: Choice, choices: Choice[]) => choices.some(c => c.id === item.id && c.name === item.name);
+    if (selected.has('title')) values.set(fields.title, input.title);
+    if (selected.has('author')) {
+      if (!input.author || !available(input.author, authors)) throw new MeditationError('changed');
+      values.set(fields.author, input.author.id);
+    }
+    if (selected.has('tags')) {
+      if (!input.tags.length || !input.tags.every(tag => available(tag, tags))) throw new MeditationError('changed');
+      values.delete(fields.tags);
+      for (const tag of input.tags) values.append(fields.tags, tag.id);
+    }
+    if (selected.has('audio')) {
+      if (!editor.audio || !input.audio) throw new MeditationError('changed');
+      values.set(fields.audio, input.audio, 'meditacao.mp3');
+    }
+    if (selected.has('image') && input.image) {
+      if (!editor.image) throw new MeditationError('changed');
+      values.set(fields.image, input.image, 'imagem.jpg');
+    }
+    return values;
+  }
+
+  publishCms(input: CmsDraft, selection: CmsSelection, authorize: () => Promise<void>, signal: AbortSignal) {
+    return this.operation(async session => {
+      const existing = await this.readPost(session, input.date);
+      const review = await compareCms(input, existing?.post ?? null);
+      const selected = selectedCmsFields(review, selection);
+      if (existing) {
+        const body = this.writeFields(existing.editor, input, selected);
+        await this.submit(session, existing.path, body, authorize);
+        return existing.post.id;
+      }
+      if (!input.image || !input.audio || !input.author) throw new MeditationError('rejected');
+      await this.createPost(session, input, authorize);
+      // The success redirect points at the list, not the new record.
+      try { return (await this.lookup(session, input.date)).record.id; } catch { throw new MeditationError('uncertain'); }
+    }, signal);
+  }
+
   private async submit(session: Session, path: string, body: FormData, authorize: () => Promise<void>) {
     body.set('ea[newForm][btn]', 'saveAndReturn');
     try {
@@ -268,28 +383,14 @@ export class MeditationSite {
     });
   }
 
+  private async createPost(session: Session, input: Creation | CmsDraft, authorize: () => Promise<void>) {
+    const editor = await this.readForm(session, newPath, form => this.editor(session, form));
+    const body = this.writeFields(editor, input, new Set(cmsFields));
+    body.set(fields.date, editor.iso ? input.date : displayDate(input.date));
+    await this.submit(session, newPath, body, authorize);
+  }
+
   create(input: Creation, authorize: () => Promise<void>, signal?: AbortSignal) {
-    return this.operation(async session => {
-      const body = await this.readForm(session, newPath, form => {
-        const authors = options(form, fields.author, session);
-        const tags = options(form, fields.tags, session);
-        const available = (item: Choice, choices: Choice[]) => choices.some(c => c.id === item.id && c.name === item.name);
-        if (!available(input.author, authors) || !input.tags.length || !input.tags.every(tag => available(tag, tags))) {
-          throw new MeditationError('changed');
-        }
-        const values = formValues(form);
-        const dateInput = required(form.querySelector<HTMLInputElement>(`[name="${ fields.date }"]`));
-        required(form.querySelector(`[name="${ fields.title }"]`));
-        required(form.querySelector(`input[type=file][name="${ fields.audio }"]`));
-        values.set(fields.date, dateInput.type === 'date' ? input.date : displayDate(input.date));
-        values.set(fields.title, input.title);
-        values.set(fields.author, input.author.id);
-        values.delete(fields.tags);
-        for (const tag of input.tags) values.append(fields.tags, tag.id);
-        values.set(fields.audio, input.audio, 'meditacao.mp3');
-        return values;
-      });
-      await this.submit(session, newPath, body, authorize);
-    }, signal);
+    return this.operation(session => this.createPost(session, input, authorize), signal);
   }
 }

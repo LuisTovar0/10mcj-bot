@@ -26,6 +26,8 @@ export function launchData(id = testEditor, age = 0) {
 export function miniAppFixture(root: string) {
   const sends: { method: string; form: FormData }[] = [];
   const writes: string[] = [];
+  const covers: Parameters<MiniAppServices['media']['createCover']>[1][] = [];
+  const publications: Parameters<MiniAppServices['site']['create']>[0][] = [];
   const background = () => readFile('files/rapaz.jpg');
   const services: MiniAppServices = {
     channel: 'meditations',
@@ -46,14 +48,17 @@ export function miniAppFixture(root: string) {
       }),
       suggest: async () => ['Oração'],
       audio: async () => ({ title: testRecord.title, audio: new Blob(['cleaned audio'], { type: 'audio/mpeg' }) }),
-      create: async (_, check) => { await check(); writes.push('create'); },
+      create: async (input, check) => { await check(); publications.push(input); writes.push('create'); },
+      cmsPost: async () => null,
+      publishCms: async (_, __, check) => { await check(); writes.push('cms'); return testRecord.id; },
       replaceImage: async (_, __, check) => { await check(); writes.push('image'); },
     },
     media: {
       coverEnabled: true, coverBackground: background,
       coverDefaults: async () => ({ date: testRecord.date, style: { layout: 'vertical', template: 'regular', separatorColor: '#0096aa' },
         backgroundHash: createHash('sha256').update(await background()).digest('hex'), backgroundLabel: 'Imagem incluída' }),
-      createCover: async (owner, _, dir, __, check) => {
+      createCover: async (owner, input, dir, __, check) => {
+        covers.push(input);
         const path = join(dir, 'capa.png');
         await Bun.write(path, Bun.file('files/legacy-thumbnail-pieces/symbol.png'));
         return { path, name: 'capa.png', type: 'image/png', deliver: async () => { await check(); writes.push('cover:' + owner); } };
@@ -73,5 +78,5 @@ export function miniAppFixture(root: string) {
       },
     },
   };
-  return { services, sends, writes };
+  return { services, sends, writes, covers, publications };
 }

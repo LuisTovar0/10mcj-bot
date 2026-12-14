@@ -24,7 +24,7 @@ import { prepareShare } from './share';
 export interface MiniAppServices {
   telegram: Pick<IBotUtilsService, 'token' | 'apiMethod' | 'apiResult'>;
   lists: Pick<IListsService, 'admission' | 'canEditUser'>;
-  site: Pick<MeditationWorkflows, 'enabled' | 'suggestionsEnabled' | 'upcoming' | 'find' | 'choices' | 'audio' | 'suggest' | 'create' | 'replaceImage'>;
+  site: Pick<MeditationWorkflows, 'enabled' | 'suggestionsEnabled' | 'upcoming' | 'find' | 'choices' | 'audio' | 'suggest' | 'create' | 'replaceImage' | 'cmsPost' | 'publishCms'>;
   media: Pick<MiniAppMedia, 'coverEnabled' | 'coverDefaults' | 'coverBackground' | 'createCover' | 'createVideo'>;
   channel?: string;
   jobs: MiniAppJobs;
@@ -131,6 +131,7 @@ async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, u
       await svc.site.create({
         date: dateField(body.date), title: stringField(body.title, 255), author: selectedAuthor(body.author),
         tags: selectedTags(body.tags), audio: mediaFile(body.audio, 'áudio'),
+        image: body.image ? mediaFile(body.image, 'imagem') : undefined,
       }, authorize, siteSignal);
       return {};
     case 'meditations/image':

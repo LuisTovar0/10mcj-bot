@@ -3,11 +3,13 @@ import { describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOptions, selectedTags } from '../../../src/service/meditations/media';
+import {
+  cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOptions, selectedTags,
+} from '../../../src/service/meditations/media';
 import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
 import { formValues, Session } from '../../../src/service/meditations/session';
 import { emojiCount, publisherTexts } from '../../../src/service/meditations/publisher-text';
-import { detailAudio, readMeditationAssets } from '../../../src/service/meditations/site';
+import { detailAudio, MeditationSite, readMeditationAssets } from '../../../src/service/meditations/site';
 import { textPages } from '../../../src/service/telegram-bot/commands/meditation.commands';
 
 describe('Portuguese meditation tools', () => {
@@ -96,9 +98,51 @@ describe('Portuguese meditation tools', () => {
     } finally { dom.window.close(); }
   });
 
+  it('submits the selected image and audio together in the CMS creation form', async () => {
+    const origin = 'https://meditations.example.invalid';
+    const formPath = '/pt/admin/podcast/new';
+    const previous = Session.prototype.request;
+    let authorized = false;
+    let submitted: FormData | undefined;
+    Session.prototype.request = async (path, _, body) => {
+      const fixture = (html: string, url = path) => ({ status: 200, url: origin + url, bytes: Buffer.from(html) });
+      if (path === '/pt/login') {
+        return body ? fixture('<main>Signed in</main>', '/pt/admin/podcast')
+            : fixture('<form method="post"><input name="_csrf_token" value="login"></form>');
+      }
+      assert.equal(path, formPath);
+      if (body) {
+        assert.ok(authorized && body instanceof FormData);
+        submitted = body;
+        return fixture('<table></table>', '/pt/admin/podcast');
+      }
+      return fixture(`<form method="post">
+        <input name="Podcast[_token]" value="create"><input name="Podcast[title]">
+        <input type="date" name="Podcast[publishAt]">
+        <select name="Podcast[author]"><option value="a">João</option></select>
+        <select name="Podcast[categories][]" multiple><option value="b">Oração</option></select>
+        <input type="file" name="Podcast[audioFile][file]"><input type="file" name="Podcast[imageFile][file]">
+        </form>`);
+    };
+    try {
+      const site = new MeditationSite({ url: origin, username: 'editor-fixture', password: 'fixture-password' });
+      await site.create({
+        date: '2026-12-14', title: 'Paz', author: { id: 'a', name: 'João' }, tags: [ { id: 'b', name: 'Oração' } ],
+        audio: new Blob([ 'audio' ], { type: 'audio/mpeg' }), image: new Blob([ 'image' ], { type: 'image/jpeg' }),
+      }, async () => { authorized = true; });
+      assert.equal(submitted?.get('Podcast[publishAt]'), '2026-12-14');
+      assert.equal(submitted?.get('Podcast[author]'), 'a');
+      assert.deepEqual(submitted?.getAll('Podcast[categories][]'), [ 'b' ]);
+      assert.equal(await (submitted?.get('Podcast[audioFile][file]') as File).text(), 'audio');
+      assert.equal(await (submitted?.get('Podcast[imageFile][file]') as File).text(), 'image');
+    } finally {
+      Session.prototype.request = previous;
+    }
+  });
+
   it('counts joined emojis and formats optional copy and Telegram caption fields', () => {
     assert.equal(emojiCount('👩🏽‍🤝‍👩🏻🇵🇹🕯️2️⃣'), 4);
-    for (const invalid of ['🕯️ 🤫', '🕯️ 🤫', '🕯️A', '1']) assert.equal(emojiCount(invalid), undefined);
+    for (const invalid of [ '🕯️ 🤫', '🕯️ 🤫', '🕯️A', '1' ]) assert.equal(emojiCount(invalid), undefined);
     const text = publisherTexts({ title: 'Paz < e > fé', date: '2026-12-14', emojis: '', subtitle: '', youtube: '' });
     assert.equal(text.date, '14-12-26');
     assert.equal(text.whatsapp, '*Paz < e > fé*');
@@ -120,26 +164,26 @@ describe('Portuguese meditation tools', () => {
   });
 
   const uploadedAudioFormats = [
-    { extension: 'mp3', options: ['-c:a', 'libmp3lame', '-b:a', '192k'] },
-    { extension: 'ogg', options: ['-c:a', 'libvorbis'] },
-    { extension: 'opus', options: ['-c:a', 'libopus'] },
-    { extension: 'mp4', options: ['-f', 'lavfi', '-i', 'color=size=32x32', '-c:v', 'mpeg4', '-c:a', 'aac'] },
-    { extension: 'm4a', options: ['-c:a', 'aac', '-ar', '8000'] },
+    { extension: 'mp3', options: [ '-c:a', 'libmp3lame', '-b:a', '192k' ] },
+    { extension: 'ogg', options: [ '-c:a', 'libvorbis' ] },
+    { extension: 'opus', options: [ '-c:a', 'libopus' ] },
+    { extension: 'mp4', options: [ '-f', 'lavfi', '-i', 'color=size=32x32', '-c:v', 'mpeg4', '-c:a', 'aac' ] },
+    { extension: 'm4a', options: [ '-c:a', 'aac', '-ar', '8000' ] },
   ];
 
   for (const { extension, options } of uploadedAudioFormats) {
-    it(`converts a publisher ${extension} upload into an audio-only 128 kbps MP3`, async () => {
+    it(`converts a publisher ${ extension } upload into an audio-only 128 kbps MP3`, async () => {
       await mediaDirectory(async dir => {
         const path = join(dir, 'source.' + extension);
-        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=200',
-          ...options, '-t', '0.5', '-metadata', 'title=Upload fixture', path]);
+        execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=200',
+          ...options, '-t', '0.5', '-metadata', 'title=Upload fixture', path ]);
         const result = await normalizeMeditationUpload(Bun.file(path), AbortSignal.timeout(10_000));
         assert.equal(result.type, 'audio/mpeg');
         const bytes = Buffer.from(await result.arrayBuffer());
-        const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format',
-          '-of', 'json', 'pipe:0'], { input: bytes }).toString());
+        const probe = JSON.parse(execFileSync('ffprobe', [ '-v', 'error', '-show_streams', '-show_format',
+          '-of', 'json', 'pipe:0' ], { input: bytes }).toString());
         assert.equal(probe.format.format_name, 'mp3');
-        assert.deepEqual(probe.streams.map(({ codec_name }: { codec_name: string }) => codec_name), ['mp3']);
+        assert.deepEqual(probe.streams.map(({ codec_name }: { codec_name: string }) => codec_name), [ 'mp3' ]);
         assert.equal(probe.streams[0].bit_rate, '128000');
         assert.equal(probe.format.tags, undefined);
       });
@@ -149,10 +193,10 @@ describe('Portuguese meditation tools', () => {
   it('rejects MP4 uploads that have no audio track', async () => {
     await mediaDirectory(async dir => {
       const path = join(dir, 'silent.mp4');
-      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32',
-        '-c:v', 'mpeg4', '-t', '0.5', path]);
+      execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32',
+        '-c:v', 'mpeg4', '-t', '0.5', path ]);
       await assert.rejects(() => normalizeMeditationUpload(Bun.file(path), AbortSignal.timeout(10_000)),
-        /Não consegui processar o ficheiro de áudio/);
+          /Não consegui processar o ficheiro de áudio/);
     });
   });
 });

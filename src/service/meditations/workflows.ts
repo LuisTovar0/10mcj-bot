@@ -1,6 +1,10 @@
 import { normalizePhoto } from '../mini-app-media/photo';
+import type { CmsSelection } from '../telegram-mini-app/contracts';
+import type { CmsDraft } from './cms';
 import { cleanAudio, TagSuggestions } from './media';
-import { type Choice, displayDate, lisbonDay, type Meditation, MeditationError, type MeditationLookup, parseDate } from './meditation';
+import {
+  type Choice, displayDate, lisbonDay, type Meditation, MeditationError, type MeditationLookup, parseDate,
+} from './meditation';
 import { configuredPodcastProvider, type PodcastProvider } from './podcast';
 import { meditationCredentials } from './session';
 import { MeditationSite, type SiteMeditation } from './site';
@@ -10,7 +14,7 @@ type Authorize = () => Promise<void>;
 
 async function prepareImage(file: Blob) {
   const bytes = await normalizePhoto(file);
-  return new Blob([new Uint8Array(bytes)], {type: 'image/jpeg'});
+  return new Blob([ new Uint8Array(bytes) ], { type: 'image/jpeg' });
 }
 
 function validDate(date: string): string {
@@ -24,8 +28,11 @@ export class MeditationWorkflows {
               private readonly podcast: PodcastProvider) {}
 
   get enabled() { return !!this.site; }
+
   get transcriptEnabled() { return this.suggestions.transcriptEnabled; }
+
   get textEnabled() { return this.suggestions.textEnabled; }
+
   get suggestionsEnabled() { return this.enabled && this.suggestions.enabled; }
 
   private get catalog(): MeditationSite {
@@ -57,6 +64,13 @@ export class MeditationWorkflows {
 
   choices() { return this.catalog.choices(); }
 
+  cmsPost(date: string, signal: AbortSignal) { return this.catalog.cmsPost(validDate(date), signal); }
+
+  publishCms(input: CmsDraft, selection: CmsSelection, authorize: Authorize, signal: AbortSignal) {
+    validDate(input.date);
+    return this.catalog.publishCms(input, selection, authorize, signal);
+  }
+
   async audio(date: string, signal: AbortSignal) {
     const result = await this.catalog.audio(validDate(date), signal);
     return { title: result.title, audio: await cleanAudio(result.bytes, signal) };
@@ -68,15 +82,18 @@ export class MeditationWorkflows {
     return this.catalog.replaceImage(record, await prepare(image), authorize);
   }
 
-  async create(input: {date: string; title: string; author: Choice; tags: Choice[]; audio: Blob},
+  async create(input: {
+                 date: string; title: string; author: Choice; tags: Choice[]; audio: Blob; image?: Blob; audioNormalized?: true
+               },
                authorize: Authorize, signal: AbortSignal) {
     validDate(input.date);
     if (!input.title.trim() || input.title.length > 255 || new Set(input.tags.map(tag => tag.id)).size !== input.tags.length) {
       throw new MeditationError('rejected');
     }
     const site = this.catalog;
-    const audio = await cleanAudio(Buffer.from(await input.audio.arrayBuffer()), signal);
-    return site.create({...input, title: input.title.trim(), audio}, authorize, signal);
+    const audio = input.audioNormalized ? input.audio : await cleanAudio(Buffer.from(await input.audio.arrayBuffer()), signal);
+    const image = input.image && await prepareImage(input.image);
+    return site.create({ ...input, title: input.title.trim(), audio, image }, authorize, signal);
   }
 
   async transcript(audio: Blob, signal: AbortSignal) {

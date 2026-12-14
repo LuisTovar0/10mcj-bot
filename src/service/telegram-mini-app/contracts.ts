@@ -1,3 +1,4 @@
+import type { Choice } from '../meditations/meditation';
 export { emptyFile, photoUploadHint, uploadLimitBytes, uploadLimitMb, uploadTooLarge, videoAudioLimitMinutes } from '../media-limits';
 
 export interface MiniAppCapabilities {
@@ -62,3 +63,24 @@ export interface MiniAppCoverDefaults {
 
 export type { Choice, Meditation, MeditationLookup } from '../meditations/meditation';
 export { meditationCheckIcon, meditationStatusLabels } from '../meditations/meditation';
+
+export const cmsFields = ['title', 'author', 'tags', 'audio', 'image'] as const;
+export type CmsField = typeof cmsFields[number];
+
+export interface CmsReview {
+  key: string;
+  current?: {
+    id: string;
+    title: string;
+    author: Choice | null;
+    tags: Choice[];
+    audio: boolean | null;
+    image: boolean | null;
+  };
+  changes: CmsField[];
+}
+
+export interface CmsSelection {
+  key: string;
+  fields: CmsField[];
+}
