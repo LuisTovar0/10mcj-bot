@@ -16,8 +16,66 @@ depend on the bot’s configuration. Upload files directly in the app and open *
 to check progress, play or download completed media, and see whether the private-chat copy
 arrived. In-app files are available for one hour after completion while the worker is running.
 
+You can switch tools while an upload is in progress. **Resultados** shows pending uploads
+and accepted jobs. Up to two jobs per person can run there at once, including pending
+Telegram deliveries. Each cancellable task has its own cancel button. In chat, finish or
+cancel the current conversation before starting another. Chat commands like `/cancel`
+only affect the chat.
+
 Use `/pt` to see the general and meditation commands available to you,
 `/pt_menu` to open the Portuguese interactive menu, and `/pt_info` for the walkthrough.
+
+Uploads in the Mini App can be up to **30 MB per file (31,457,280 bytes)**. Cover backgrounds
+and meditation images can be JPEG or PNG files up to **64 megapixels**. The app automatically
+resizes them to fit within 2,000 × 2,000 pixels while preserving their proportions. The bot can
+download Telegram attachments up to **20 MB per file (20,971,520 bytes)**. For a larger
+attachment, use **Abrir aplicação** when the corresponding tool is available.
+
+### Publish a new meditation
+
+Open **Meditações → Publicar meditação** in the Mini App. Confirm the date, title, and
+audio, then choose the author, tags, and image for the site. Upload MP3, OGG, MP4, Opus,
+or M4A. Tap **Enviar MP3 para mim** below the player or **Enviar imagem para mim**
+below the selected image to receive a copy in your private Telegram chat without
+publishing it. Generate the transcript once to use it for tag and emoji suggestions.
+The draft is saved as you work.
+
+To create an image from the draft's date and title, tap **Gerar imagem com IA**. Review
+the layout and background, then choose a blue or yellow line, pick a custom color, or enter
+a hex code. Leave **Etiqueta especial** blank for the regular template or enter a tag for
+the special template. Tap **Gerar imagem** to start.
+
+Publish the same draft to the configured podcast and Telegram channel, generate a
+video for delivery in your private chat, or copy the WhatsApp message. Each destination
+has its own action. Use **Editar título e áudio** to change the title or replace the
+recording. Replacing audio clears the transcript and generated suggestions. The date
+is fixed once you confirm it. Use **Começar de novo** to start a separate meditation.
+
+Independent draft actions can run together. For example, start a transcription, generate
+a cover and send yourself the MP3 while editing the subtitle. You can also confirm each
+publication destination independently. If a shared tool is busy, retry that action later.
+Starting over cancels unfinished preparation. During delivery, wait for the send to
+finish before starting over.
+
+### Edit an existing meditation
+
+Open **Meditações → Próximas meditações** or **Procurar por data** and tap **Editar meditação**. The publisher loads the
+site's details and available files.
+Use **Enviar MP3 para mim** or **Enviar imagem para mim** to receive the current
+recording or image in your private chat, including any replacements in the draft.
+Reopening the same post resumes your draft. Opening another post asks before
+discarding the current draft. Editing the draft alone leaves the site unchanged.
+
+Tap **Atualizar no site** to compare the draft with the site. **Publicar no site**
+also opens this comparison if a post already exists on the new draft's date.
+Uncheck any changes you want to keep only in the draft and tap **Aplicar alterações**.
+You can review and apply the remaining changes later. Podcast publishing is available
+only after the app confirms that the date is free, even if the episode's title differs.
+
+To get emoji suggestions in the bot’s private chat, editors can use `/pt_med_emojis` or **Sugerir emojis com IA** in the
+**Meditações** menu. Send the meditation title, then its MP3.
+The bot sends five combinations separately when transcription and AI text generation are configured.
+In the Mini App, tap one of the five suggestions to fill the emoji field and copy that combination.
 
 ### Preview a meditation
 
@@ -52,8 +110,8 @@ successfully delivered cover, a previously saved gallery choice if available, or
 
 In a private chat, the admin and approved editors can choose **Criar vídeo** from the main menu
 or use `/pt_video`. Send the meditation as a Telegram audio file, then send a photo. The bot returns
-a playable MP4 in the same chat. Use audio longer than the 10.53-second intro. Each input can be up
-to 20 MB, and the finished video can be up to 50 MB. If another video is rendering, use `/pt_video`
+a playable MP4 in the same chat. In either client, use audio longer than the 10.53-second intro
+and shorter than 20 minutes. The finished video can be up to 50 MB. If another video is rendering, use `/pt_video`
 to retry with the saved inputs. Use `/cancel` to stop before upload begins.
 
 ### Daily generation limits

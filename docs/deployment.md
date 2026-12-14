@@ -42,11 +42,29 @@ Bot Settings → Configure Mini App → Enable Mini App** in BotFather. Use the 
 URL. You can then open the popup from the profile or the private chat.
 [Telegram Mini App launch options](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)
 
+The meditation publisher stores one active draft per editor in MongoDB. Uploaded media
+uses the `meditation_draft_media` GridFS bucket. Keep the existing MongoDB backup and
+restore coverage for both the draft metadata and these media collections.
+
 ## Configuration and secrets
 
 `fly.toml` sets `NODE_ENV=production`, `RUNNING_ENV=production`, `DB_TYPE=mongodb`, and
 `PORT=15000`. Store `BOT_TOKEN`, `ADMIN_CHAT_ID`, and `MONGODB_URL` as Fly secrets.
 The runtime image includes FFmpeg, ffprobe and the animation used to render videos locally.
+
+Set the podcast configuration as Fly secrets or in the ignored local `.env`.
+`PODCAST_CREATOR_URL` is the HTTPS origin for creator sign-in and
+`PODCAST_API_URL` is the HTTPS API origin. Set `PODCAST_PROGRAM_ID` to the numeric
+program ID and use `PODCAST_EMAIL` and `PODCAST_PASSWORD` for the creator account.
+`PODCAST_LABEL` controls the name shown to meditation editors and defaults to **Podcast**.
+
+Podcast publishing uses the Portuguese program's description, genre, language, and
+category from the creator account. The application uses the configured creator and API
+origins to derive the sibling files host. Set `PODCAST_UPLOAD_URL` to the full HTTPS
+audio registration endpoint if that host differs. Scheduled episodes require a
+publishing plan that supports scheduling.
+
+The YouTube lookup reads the public Videos tab and stores its catalog in MongoDB.
 
 For AI thumbnails, use the default Codex provider as described in the
 [Docker guide](docker.md#ai-thumbnail-credentials). The `chatgpt-web` provider currently does not

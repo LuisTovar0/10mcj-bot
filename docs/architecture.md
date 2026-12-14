@@ -61,6 +61,30 @@ recent jobs. Each workflow calls application services using the verified user ID
 commands use the same formatter, media generators, cover preferences, quotas and site operations.
 Web uploads and form drafts are independent of active chat conversations.
 
+Each chat has one interactive workflow. The Mini App tracks submissions per action and
+keeps uploads active across tool changes. The worker admits two general jobs per user
+and six overall, including pending deliveries. The publisher tracks actions separately
+by editor and draft. A publisher video joins the general jobs once rendering starts.
+Both interfaces share the cover, video and transcription capacity limits.
+
+Publisher edits use an optimistic revision. A separate version increments for every
+draft update, including task progress, so late HTTP responses cannot replace newer
+state. On reset the worker cancels preparation for that draft, including a linked video,
+and rejects the reset if a delivery is in progress.
+
+The same publisher opens a CMS post by date and verifies its record ID. A confirmed
+switch stages new media in GridFS and replaces the previous draft only if its ID and
+revision still match. Imported files retain their original content hashes so conversion
+for playback does not count as an edit. Drafts created before these fields were added
+can still be resumed.
+
+CMS review binds the draft revision to the current post, editable fields and media
+hashes. The server repeats the lookup under the date's publication lock and applies
+only confirmed differences to the fresh CMS form. A completed CMS write permits
+another reviewed update or a new post if the site confirms the date is free.
+Running or uncertain attempts block competing writes.
+Podcast and Telegram publication keys remain single-use after success.
+
 Form submissions that start a job use a client-generated idempotency key. The worker accepts
 bounded multipart uploads and exposes authenticated status, cancellation and result endpoints.
 A finished media file is available in the app even if delivery to the user's private chat fails.
@@ -98,6 +122,14 @@ keeps tests that moved or were deleted from running again. The Telegram and thum
 grouped under `test/unit/service/`.
 Use `bun run test-services` for the service suite alone. The shorter `bun test` command invokes Bun's
 built-in test runner.
+
+After the service suite builds the app and test files, run the publisher integration
+tests with `MEDITATION_TEST_MONGO` set to a disposable MongoDB instance. They use
+temporary databases and simulated publication destinations. Without that setting they skip.
+
+```sh
+bun --no-env-file --bun run mocha --require reflect-metadata build-test/test/integration/service/meditation-publisher.test.js
+```
 
 For the repository tests, create an ignored `.test.env` with `RUNNING_ENV=test`, `DB_TYPE=mongodb`,
 and a `MONGODB_URL` pointing to a disposable database. Run `bun run test-repos`. This command
