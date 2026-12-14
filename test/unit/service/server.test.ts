@@ -212,22 +212,31 @@ describe("[Unit] HTTP server", () => {
         'Preparar textos', 'Preparar áudio', 'Resultados',
       ]);
       assert.equal(memberPage.url(), appUrl + '/audio' + memberLaunch);
+      assert.equal(await memberPage.getByRole("banner").innerText(), "10 Minutos com Jesus");
       const themedColors = await memberMenu.getByRole("button", { name: "Preparar textos" }).evaluate(button => {
         const root = document.documentElement;
-        root.style.setProperty("--tg-color-scheme", "dark");
         root.style.setProperty("--tg-theme-bg-color", "#232838");
         root.style.setProperty("--tg-theme-text-color", "#f0eaf7");
         root.style.setProperty("--tg-theme-link-color", "#b9a2ff");
-        const styles = getComputedStyle(root);
-        return {
-          scheme: styles.colorScheme,
-          background: styles.backgroundColor,
-          text: styles.color,
-          button: getComputedStyle(button).color,
+        const colorsFor = (scheme: string) => {
+          root.style.setProperty("--tg-color-scheme", scheme);
+          const styles = getComputedStyle(root);
+          return {
+            scheme: styles.colorScheme,
+            background: styles.backgroundColor,
+            text: styles.color,
+            button: getComputedStyle(button).color,
+          };
         };
+        return { light: colorsFor("light"), dark: colorsFor("dark") };
       });
       assert.deepEqual(themedColors, {
-        scheme: "dark", background: "rgb(35, 40, 56)", text: "rgb(240, 234, 247)", button: "rgb(185, 162, 255)",
+        light: {
+          scheme: "light", background: "rgb(245, 250, 251)", text: "rgb(16, 47, 53)", button: "rgb(1, 95, 107)",
+        },
+        dark: {
+          scheme: "dark", background: "rgb(8, 30, 35)", text: "rgb(239, 251, 252)", button: "rgb(3, 194, 220)",
+        },
       });
       await memberPage.close();
 

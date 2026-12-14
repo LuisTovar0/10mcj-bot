@@ -1,11 +1,13 @@
+<header class="brand">
+    <mat-toolbar>
+        <span><span class="brand-time">10 Minutos</span>&ngsp;<span class="brand-com">com</span> Jesus</span>
+    </mat-toolbar>
+</header>
 <main>
     @let state = session.state();
-    <header>
-        <mat-toolbar class="brand">10 Minutos com Jesus</mat-toolbar>
-        @if (state.kind !== "ready") {
-            <h1>Preparar meditação</h1>
-        }
-    </header>
+    @if (state.kind !== "ready") {
+        <h1>Preparar meditação</h1>
+    }
 
     <p id="session-message" role="status" #sessionMessage>
         @if (session.expired()) {
@@ -14,13 +16,11 @@
             Abre a conversa privada com o bot no Telegram e toca em Abrir para preparar a tua meditação.
         } @else if (state.kind === "error") {
             {{ state.message }}
-        } @else if (state.kind === "loading") {
-            A abrir a aplicação…
         }
     </p>
 
     @if (state.kind === "loading") {
-        <mat-progress-bar mode="indeterminate" aria-label="A abrir a aplicação" />
+        <mat-spinner [diameter]="24" aria-label="A abrir a aplicação" />
     }
     @if (state.kind === "error" && state.retry) {
         <button matButton="outlined" type="button" (click)="session.load()">Tentar novamente</button>
