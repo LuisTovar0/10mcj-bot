@@ -20,6 +20,8 @@ export class MeditationWorkflows {
   constructor(private readonly site: MeditationSite | undefined, private readonly suggestions: TagSuggestions) {}
 
   get enabled() { return !!this.site; }
+  get transcriptEnabled() { return this.suggestions.transcriptEnabled; }
+  get textEnabled() { return this.suggestions.textEnabled; }
   get suggestionsEnabled() { return this.enabled && this.suggestions.enabled; }
 
   private get catalog(): MeditationSite {
@@ -53,6 +55,18 @@ export class MeditationWorkflows {
     const site = this.catalog;
     const audio = await cleanAudio(Buffer.from(await input.audio.arrayBuffer()), signal);
     return site.create({...input, title: input.title.trim(), audio}, authorize, signal);
+  }
+
+  async transcript(audio: Blob, signal: AbortSignal) {
+    return this.suggestions.transcript(Buffer.from(await audio.arrayBuffer()), signal);
+  }
+
+  async transcriptTags(transcript: string, signal: AbortSignal) {
+    return this.suggestions.tags(transcript, (await this.catalog.choices()).tags, signal);
+  }
+
+  emojis(title: string, transcript: string, signal: AbortSignal) {
+    return this.suggestions.emojis(title, transcript, signal);
   }
 
   async suggest(audio: Blob, signal: AbortSignal) {

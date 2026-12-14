@@ -42,6 +42,8 @@ const notices = {
   rejected: 'O site recusou os dados da meditação. Revê os campos e tenta novamente.',
   tags: 'Não consegui obter uma seleção válida de etiquetas.',
   busy: 'Já está a decorrer uma transcrição. Tenta novamente quando terminar.',
+  transcript: 'Não consegui transcrever o áudio.',
+  emojis: 'Não consegui gerar emojis válidos.',
   media: 'Não consegui processar o ficheiro de áudio.',
   audioSize: 'O áudio convertido para MP3 excede 20 MB.',
 };

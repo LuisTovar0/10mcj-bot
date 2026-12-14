@@ -3,9 +3,10 @@ import { describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedTags } from '../../../src/service/meditations/media';
+import { cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOptions, selectedTags } from '../../../src/service/meditations/media';
 import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
 import { formValues, Session } from '../../../src/service/meditations/session';
+import { emojiCount, publisherTexts } from '../../../src/service/meditations/publisher-text';
 import { detailAudio } from '../../../src/service/meditations/site';
 import { textPages } from '../../../src/service/telegram-bot/commands/meditation.commands';
 
@@ -34,6 +35,17 @@ describe('Portuguese meditation tools', () => {
       assert.throws(() => selectedTags(bad, catalog), /seleção válida/);
     }
     assert.deepEqual(selectedTags({ ids: [ 'x', 'b' ] }, catalog), [ 'Fé', 'Oração' ]);
+  });
+
+  it('accepts five ordered emoji options and rejects malformed or equivalent combinations', () => {
+    const options = [ '🕯️🤫', '👩🏽‍🤝‍👩🏻🇵🇹', '🌿🙏🕊️', '🏳️‍🌈💡🌅🤲', '🛐2️⃣' ];
+    assert.deepEqual(selectedEmojiOptions({ emojis: options }), options);
+    for (const invalid of [ null, '🕯️🤫', new Array(5), options.slice(1), [ ...options, '🌿📖' ],
+      ...[ null, '🕯️', '🌿🙏🕊️💡🌅', '🕯️ 🤫', '🕯️silêncio', '🕯️🤫', '🤫🕯️', '🤫🕯' ]
+          .map(option => [ ...options.slice(0, -1), option ]),
+    ]) {
+      assert.throws(() => selectedEmojiOptions({ emojis: invalid }), /Não consegui gerar emojis válidos/);
+    }
   });
 
   it('replays successful form controls including repeated, nested and unknown fields', () => {
@@ -70,6 +82,16 @@ describe('Portuguese meditation tools', () => {
       dom.window.document.body.innerHTML += '<audio><source src="/media/audio.mp3"></audio>';
       assert.equal(detailAudio(dom.window.document, url), new URL('/media/audio.mp3', url).href);
     } finally { dom.window.close(); }
+  });
+
+  it('counts joined emojis and formats optional copy and Telegram caption fields', () => {
+    assert.equal(emojiCount('👩🏽‍🤝‍👩🏻🇵🇹🕯️2️⃣'), 4);
+    for (const invalid of ['🕯️ 🤫', '🕯️ 🤫', '🕯️A', '1']) assert.equal(emojiCount(invalid), undefined);
+    const text = publisherTexts({ title: 'Paz < e > fé', date: '2026-12-14', emojis: '', subtitle: '', youtube: '' });
+    assert.equal(text.date, '14-12-26');
+    assert.equal(text.whatsapp, '*Paz < e > fé*');
+    assert.match(text.telegram, /<b>Paz &lt; e &gt; fé<\/b>/);
+    assert.ok(!text.telegram.includes('YouTube'));
   });
 
   it('strips embedded audio tags and cover streams from the outgoing MP3', async () => {
