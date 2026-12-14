@@ -873,6 +873,35 @@ describe("Telegram permissions through Botgram", () => {
     }
   });
 
+  it('retries a connection failure once with the complete MP3 and the original destination', async () => {
+    const form = new FormData();
+    form.set('chat_id', String(editorId));
+    form.set('audio', new Blob(['recording'], { type: 'audio/mpeg' }), 'meditacao.mp3');
+    let attempts = 0;
+    mockFetch(async request => {
+      const body = await request.formData();
+      assert.equal(body.get('chat_id'), String(editorId));
+      assert.equal(await (body.get('audio') as File).text(), 'recording');
+      if (++attempts === 1) throw Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' });
+      return Response.json({ ok: true });
+    });
+    await new BotUtilsService().apiMethod('sendAudio', form, AbortSignal.timeout(5000));
+    assert.equal(attempts, 2);
+  });
+
+  it('does not replay a media upload when Telegram may have received it', async () => {
+    for (const method of ['sendAudio', 'sendPhoto']) {
+      let attempts = 0;
+      mockFetch(async request => {
+        attempts++;
+        throw Object.assign(new Error(request.url), { code: 'ECONNRESET' });
+      });
+      await assert.rejects(new BotUtilsService().apiMethod(method, new FormData()),
+          { message: `Telegram ${ method } request failed.` });
+      assert.equal(attempts, 1);
+    }
+  });
+
   it('releases web render capacity and its quota when cancelled, even if the encoder has produced an output', async () => {
     await mediaDirectory(async dir => {
       const files = { audio: new Blob(['audio bytes']), photo: new Blob(['photo bytes']) };

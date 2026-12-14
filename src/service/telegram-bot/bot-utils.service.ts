@@ -1,5 +1,6 @@
 import fs from "fs";
 import { rm, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { Container, Service } from "typedi";
 import config, { loadEnvVar } from "../../config";
 import { tempFolder } from "../../config/constants";
@@ -16,6 +17,31 @@ const unavailableChatDescriptions = new Set([
   "Forbidden: bot was blocked by the user",
   "Forbidden: bot can't initiate conversation with a user",
 ]);
+
+// Only retry errors that precede an HTTP connection. A reset or lost response can mean Telegram already sent the file.
+const connectionFailures = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "ENOTFOUND"]);
+
+async function telegramRequest(url: URL, method: string, options: RequestInit, signal?: AbortSignal) {
+  const upload = options.body instanceof FormData && (method === "sendAudio" || method === "sendPhoto");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // Avoid reusing an idle socket for a multipart upload that cannot safely be replayed.
+      return await fetch(url, { ...options, signal, ...(upload && { keepalive: false }) });
+    } catch (error) {
+      const disconnected = connectionFailures.has(error?.code);
+      if (upload && !attempt && disconnected && !signal?.aborted) {
+        await delay(500, undefined, { signal });
+        continue;
+      }
+      // Fetch errors can include the token in the URL. Only log known transport codes.
+      if (upload) {
+        const code = disconnected || ["ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(error?.code) ? error.code : "network error";
+        console.warn(`[telegram] ${ method } upload failed (${ signal?.aborted ? "aborted" : code }).`);
+      }
+      throw new Error(`Telegram ${ method } request failed.`);
+    }
+  }
+}
 
 @Service()
 export default class BotUtilsService implements IBotUtilsService {
@@ -37,16 +63,13 @@ export default class BotUtilsService implements IBotUtilsService {
 
   async apiResult(method: string, params: Record<string, string | number> | FormData, signal?: AbortSignal): Promise<unknown> {
     const url = new URL(`${ this.methodsUrl }/${ method }`);
-    let options: RequestInit | undefined;
+    let options: RequestInit = {};
     if (params instanceof FormData) {
       options = { method: "POST", body: params };
     } else {
       for (const [ key, value ] of Object.entries(params)) url.searchParams.set(key, String(value));
     }
-    const response = await fetch(url, { ...options, signal }).catch(() => {
-      // Fetch errors can include the token in the URL.
-      throw new Error(`Telegram ${ method } request failed.`);
-    });
+    const response = await telegramRequest(url, method, options, signal);
     const result = await response.json().catch(() => undefined) as {
       ok?: boolean; result?: unknown; description?: unknown;
     } | undefined;
