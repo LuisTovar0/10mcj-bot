@@ -15,7 +15,7 @@ export function formatMeditation(input: MeditationTextInput) {
   const descr1 = input.title.trim();
   const descr2 = input.subtitle?.trim() || undefined;
   const address = URL.parse(url);
-  if (!address || !['https:', 'http:'].includes(address.protocol) || address.username || address.password ||
+  if (!address || ![ 'https:', 'http:' ].includes(address.protocol) || address.username || address.password ||
       /[\s()\\]/.test(url)) throw new BotError('Introduz uma ligação válida.');
   if (!descr1 || /[\r\n]/.test(descr1) || (descr2 && /[\r\n]/.test(descr2))) {
     throw new BotError('Escreve o título e o subtítulo em campos separados.');
@@ -29,6 +29,7 @@ export interface AudioMetadata {
   performer: string;
   duration: number;
   caption: string;
+  parseMode?: 'Markdown' | 'HTML';
 }
 
 type Caption = Pick<ReturnType<typeof formatMeditation>, 'date' | 'descr1' | 'telegram'>;
@@ -40,15 +41,18 @@ export async function prepareAudio(audio: Blob | string, formatted: Caption, tit
   const duration = await (typeof audio === 'string' ? mp3Duration(audio) : mediaDirectory(async dir => {
     const path = join(dir, 'audio.mp3');
     await Bun.write(path, audio);
-    const { stdout } = await probe('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file',
-      '-f', 'mp3', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', path],
-      { timeout: 15_000, maxBuffer: 4096 });
+    const { stdout } = await probe('ffprobe', [ '-v', 'error', '-protocol_whitelist', 'file',
+          '-f', 'mp3', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', path ],
+        { timeout: 15_000, maxBuffer: 4096 });
     const data = JSON.parse(stdout);
     const seconds = Number(data.format?.duration);
     if (data.streams?.[0]?.codec_name !== 'mp3' || !Number.isFinite(seconds) || seconds <= 0) throw new Error();
     return seconds;
   })).catch(() => { throw new BotError('Não foi possível ler o áudio. Escolhe um ficheiro MP3 válido.'); });
-  return { title: title ?? formatted.descr1, performer: formatted.date, duration: Math.trunc(duration), caption: formatted.telegram };
+  return {
+    title: title ?? formatted.descr1, performer: formatted.date, duration: Math.trunc(duration),
+    caption: formatted.telegram,
+  };
 }
 
 export class AudioDeliveryUncertain extends Error {
@@ -63,8 +67,10 @@ export async function sendPreparedAudio(api: Pick<IBotUtilsService, 'apiMethod'>
   const form = new FormData();
   form.set('chat_id', typeof target === 'number' || /^-?\d+$/.test(target) ? String(target) : '@' + target.replace(/^@+/, ''));
   form.set('audio', audio, filename);
-  form.set('caption', metadata.caption);
-  form.set('parse_mode', 'Markdown');
+  if (metadata.caption) {
+    form.set('caption', metadata.caption);
+    form.set('parse_mode', metadata.parseMode ?? 'Markdown');
+  }
   form.set('duration', String(metadata.duration));
   form.set('title', metadata.title);
   form.set('performer', metadata.performer);

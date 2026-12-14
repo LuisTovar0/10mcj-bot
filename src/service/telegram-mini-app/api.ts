@@ -6,14 +6,19 @@ import { separatorColors } from '../../domain/thumbnail-style';
 import type { MiniAppMedia } from '../mini-app-media/media';
 import { formatMeditation, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
+import { MeditationPublisher, validPublisherEdits } from '../meditations/publisher';
+import { publisherActions } from '../meditations/publisher-store';
 import { podcastLabel } from '../meditations/podcast';
 import type { MeditationWorkflows } from '../meditations/workflows';
 import BotError from '../telegram-bot/bot-error';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
 import type IListsService from '../telegram-bot/interfaces/i-lists.service';
 import { telegramInfoUrl } from '../telegram-bot/text-formatting.service';
-import type { MiniAppCapabilities, MiniAppFormattedText, MiniAppJobKind, MiniAppSession } from './contracts';
+import type {
+  MiniAppCapabilities, MiniAppFormattedText, MiniAppJobKind, MiniAppSession, PublisherAction, PublisherEdits,
+} from './contracts';
 import { verifyMiniAppUser } from './init-data';
+import { cmsFields, type CmsSelection } from './contracts';
 import {
   dateField, invalid, mediaFile, meditationFields, readInput, reviewedMeditation, selectedAuthor, selectedTags,
   stringField,
@@ -28,6 +33,8 @@ export interface MiniAppServices {
   site: Pick<MeditationWorkflows, 'enabled' | 'suggestionsEnabled' | 'upcoming' | 'find' | 'choices' | 'audio' | 'suggest' | 'create' | 'replaceImage' | 'cmsPost' | 'publishCms'>;
   media: Pick<MiniAppMedia, 'coverEnabled' | 'coverDefaults' | 'coverBackground' | 'createCover' | 'createVideo'>;
   channel?: string;
+  publisher?: Pick<MeditationPublisher, 'capabilities' | 'current' | 'create' | 'save' | 'reset' |
+      'uploadImage' | 'asset' | 'checkPodcast' | 'start' | 'cancel' | 'open' | 'details' | 'reviewCms' | 'cmsAsset'>;
   jobs: MiniAppJobs;
 }
 
@@ -44,7 +51,9 @@ const jobDefinitions = {
 const apiPrefix = '/mini-app/api';
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 
-type ApiRoute = (request: BunRequest, server: { timeout(request: Request, seconds: number): void }) => Response | Promise<Response>;
+type ApiRoute = (request: BunRequest, server: {
+  timeout(request: Request, seconds: number): void
+}) => Response | Promise<Response>;
 type ApiHandler = (request: BunRequest, userId: number) => ReturnType<ApiRoute>;
 type OwnedJob = ReturnType<MiniAppJobs['find']>;
 
@@ -88,11 +97,51 @@ function coverInput(body: Record<string, unknown>) {
   const specialTag = body.specialTag == null || (typeof body.specialTag === 'string' && !body.specialTag.trim())
       ? null : stringField(body.specialTag, 255);
   return {
-    style: { layout, template: specialTag ? 'special' : 'regular', separatorColor: stringField(body.separatorColor, 32) },
+    style: {
+      layout, template: specialTag ? 'special' : 'regular', separatorColor: stringField(body.separatorColor, 32),
+    },
     specialTag,
     background: body.background ? mediaFile(body.background, 'imagem') : undefined,
     backgroundHash: body.background ? undefined : stringField(body.backgroundHash, 128),
   } as const;
+}
+
+function draftId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value))
+    invalid('Identificador de rascunho inválido.');
+  return value;
+}
+
+function draftRevision(value: unknown): number {
+  const revision = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) invalid('Versão de rascunho inválida.');
+  return revision;
+}
+
+function draftFile(value: unknown, name: string) {
+  if (!(value instanceof File) || !value.size) invalid('Escolhe o ficheiro de ' + name + '.');
+  return value;
+}
+
+function cmsSelection(body: Record<string, unknown>): CmsSelection {
+  const { fields } = body;
+  if (!Array.isArray(fields) || fields.length > cmsFields.length || new Set(fields).size !== fields.length ||
+      fields.some(field => !cmsFields.includes(field))) invalid('Revê os campos a atualizar.');
+  return { key: stringField(body.key, 64), fields };
+}
+
+function publisherEdits(body: Record<string, unknown>): PublisherEdits {
+  if (!Array.isArray(body.tags)) invalid('Revê as etiquetas.');
+  if (typeof body.emojis !== 'string' || body.emojis.length > 64) invalid('Usa apenas emojis, sem espaços.');
+  const edits: PublisherEdits = {
+    author: body.author == null ? null : selectedAuthor(JSON.stringify(body.author)),
+    tags: body.tags.length ? selectedTags(JSON.stringify(body.tags)) : [],
+    subtitle: body.subtitle ? stringField(body.subtitle, 1024) : '',
+    youtube: body.youtube ? stringField(body.youtube, 2048) : '',
+    emojis: body.emojis,
+  };
+  if (!validPublisherEdits(edits)) invalid('Revê os emojis, o subtítulo e a ligação do YouTube.');
+  return edits;
 }
 
 async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, userId: number, dir: string,
@@ -262,7 +311,8 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
       const caps = await capabilities(svc, userId);
       return json({
         capabilities: caps, channel: caps.publishChannel ? svc.channel : undefined,
-        podcastLabel: caps.meditations ? podcastLabel() : undefined,
+        podcastLabel: caps.meditations || (caps.createVideo && svc.publisher) ? podcastLabel() : undefined,
+        publisher: caps.createVideo ? svc.publisher?.capabilities : undefined,
         jobs: svc.jobs.list(userId).filter(job => caps[jobDefinitions[job.kind].feature]),
       } satisfies MiniAppSession);
     }),
@@ -288,6 +338,91 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
       return json(await svc.site.find(dateField(date)));
     }), 90),
   };
+  const publisher = svc.publisher;
+  if (publisher) {
+    const editor = (handler: ApiHandler) => withFeature('createVideo', handler);
+    const authorize = (userId: number) => async () => {
+      await access(svc, userId);
+      requireFeature(await capabilities(svc, userId), 'createVideo');
+    };
+    Object.assign(endpoints, {
+      '/publisher': get(editor(async (_, userId) => json(await publisher.current(userId)))),
+      '/publisher/open': post(withFeature('meditations', async (request, userId) => {
+        const body = await readInput(request, false);
+        const replace = body.replaceId === undefined ? undefined : {
+          id: draftId(body.replaceId), revision: draftRevision(body.revision),
+        };
+        return json(await publisher.open(userId, dateField(body.date), stringField(body.cmsId, 128), replace, authorize(userId)));
+      }), 200),
+      '/publisher/details': post(editor(async (request, userId) => {
+        const body = await readInput(request, true);
+        if ('date' in body) invalid('A data da meditação não pode ser alterada.');
+        return json(await publisher.details(userId, draftId(body.id), draftRevision(body.revision),
+            stringField(body.title, 255), body.audio === undefined ? undefined : draftFile(body.audio, 'áudio'), authorize(userId)));
+      }), 120),
+      '/publisher/cms-review': post(withFeature('meditations', async (request, userId) => {
+        const body = await readInput(request, false);
+        return json(await publisher.reviewCms(userId, draftId(body.id), draftRevision(body.revision)));
+      }), 100),
+      '/publisher/cms-asset/:asset': get(withFeature('meditations', async (request, userId) => {
+        const { asset } = request.params;
+        if (asset !== 'audio' && asset !== 'image') return unknownRoute();
+        const params = new URL(request.url).searchParams;
+        const file = await publisher.cmsAsset(userId, draftId(params.get('id')), draftRevision(params.get('revision')),
+            stringField(params.get('key'), 64), asset);
+        return new Response(file, { headers: { ...privateHeaders, 'Content-Type': file.type } });
+      }), 200),
+      '/publisher/start': post(editor(async (request, userId) => {
+        const body = await readInput(request, true);
+        return json(await publisher.create(userId, {
+          id: draftId(body.id), date: dateField(body.date), title: stringField(body.title, 255),
+          audio: draftFile(body.audio, 'áudio'),
+        }, authorize(userId)), 201);
+      }), 120),
+      '/publisher/save': post(editor(async (request, userId) => {
+        const body = await readInput(request, false);
+        if ('date' in body || 'title' in body || 'audio' in body)
+          invalid('A data é fixa. Usa a edição de título e áudio para alterar esses campos.');
+        return json(await publisher.save(userId, draftId(body.id), draftRevision(body.revision), publisherEdits(body)));
+      })),
+      '/publisher/reset': post(editor(async (request, userId) => {
+        const body = await readInput(request, false);
+        await publisher.reset(userId, draftId(body.id));
+        return json(null);
+      })),
+      '/publisher/cancel': post(editor(async (request, userId) => {
+        const body = await readInput(request, false);
+        await publisher.cancel(userId, draftId(body.id), draftId(body.cancelId));
+        return json(null);
+      })),
+      '/publisher/upload-image': post(editor(async (request, userId) => {
+        const body = await readInput(request, true);
+        return json(await publisher.uploadImage(userId, draftId(body.id), draftFile(body.photo, 'imagem'), authorize(userId),
+            typeof body.imageId === 'string' ? body.imageId : undefined));
+      }), 60),
+      '/publisher/asset/:asset': get(editor(async (request, userId) => {
+        const { asset } = request.params;
+        if (asset !== 'audio' && asset !== 'image') return unknownRoute();
+        const file = await publisher.asset(userId, draftId(new URL(request.url).searchParams.get('id')), asset);
+        return new Response(file, { headers: { ...privateHeaders, 'Content-Type': file.type } });
+      })),
+      '/publisher/podcast-check': post(editor(async (request, userId) => {
+        const { id } = await readInput(request, false);
+        return json(await publisher.checkPodcast(userId, draftId(id)));
+      }), 90),
+      '/publisher/action/:action': post(editor(async (request, userId) => {
+        const action = request.params.action as PublisherAction;
+        if (!publisherActions.includes(action)) return unknownRoute();
+        const body = await readInput(request, action === 'image');
+        return json(await publisher.start(userId, draftId(body.id), draftRevision(body.revision), action, authorize(userId), {
+          cms: action === 'cms' ? cmsSelection(body) : undefined,
+          withoutEmojis: body.withoutEmojis === true, podcastScheduled: body.podcastScheduled === true,
+          imageId: typeof body.imageId === 'string' ? body.imageId : undefined,
+          cover: action === 'image' ? coverInput(body) : undefined,
+        }), 202);
+      }), 60),
+    } satisfies Record<string, ApiRoute>);
+  }
   for (const kind of Object.keys(jobDefinitions) as MiniAppJobKind[]) {
     endpoints['/' + kind] = post(withFeature(jobDefinitions[kind].feature,
         (request, userId) => submitJob(request, svc, userId, kind)));

@@ -1,5 +1,8 @@
 import type { Choice } from '../meditations/meditation';
-export { emptyFile, photoUploadHint, uploadLimitBytes, uploadLimitMb, uploadTooLarge, videoAudioLimitMinutes } from '../media-limits';
+
+export {
+  emptyFile, photoUploadHint, uploadLimitBytes, uploadLimitMb, uploadTooLarge, videoAudioLimitMinutes,
+} from '../media-limits';
 
 export interface MiniAppCapabilities {
   previewAudio: boolean;
@@ -32,6 +35,7 @@ export interface MiniAppSession {
   capabilities: MiniAppCapabilities;
   channel?: string;
   podcastLabel?: string;
+  publisher?: PublisherCapabilities;
   jobs: MiniAppJob[];
 }
 
@@ -50,7 +54,8 @@ export interface MiniAppFormattedText {
 }
 
 export type MiniAppShareRequest = MiniAppFormatRequest & { telegram: string };
-export interface MiniAppShare { id: string }
+
+export interface MiniAppShare {id: string;}
 
 export interface MiniAppCoverDefaults {
   date: string;
@@ -65,7 +70,62 @@ export interface MiniAppCoverDefaults {
 export type { Choice, Meditation, MeditationLookup } from '../meditations/meditation';
 export { meditationCheckIcon, meditationStatusLabels } from '../meditations/meditation';
 
-export const cmsFields = ['title', 'author', 'tags', 'audio', 'image'] as const;
+export type PublisherAction = 'audio' | 'photo' | 'transcript' | 'tags' | 'emojis' | 'image' | 'video' | 'cms'
+    | 'podcast' | 'telegram';
+
+export function publisherConflict(action: PublisherAction, active: (other: PublisherAction) => boolean): string | undefined {
+  if (active(action)) return 'Aguarda a conclusão da tarefa em curso.';
+  if ((action === 'transcript' && active('tags')) || (action === 'tags' && active('transcript')))
+    return 'Aguarda a conclusão da transcrição antes de continuar.';
+  if (action === 'image' && active('photo')) return 'Aguarda o envio da imagem antes de a substituir.';
+  if (action === 'image' && (active('cms') || active('video')))
+    return 'A imagem está a ser usada no site ou no vídeo. Tenta novamente quando terminar.';
+  if ((action === 'cms' || action === 'video' || action === 'photo') && active('image'))
+    return 'Aguarda a conclusão da imagem antes de continuar.';
+}
+
+export interface PublisherResult {
+  state: 'running' | 'ready' | 'failed' | 'cancelled' | 'uncertain';
+  message?: string;
+  jobId?: string;
+  cancelId?: string;
+  emojiOptions?: string[];
+}
+
+export interface PublisherCapabilities {
+  transcript: boolean;
+  tags: boolean;
+  emojis: boolean;
+  image: boolean;
+  cms: boolean;
+  podcast: boolean;
+  telegram: boolean;
+}
+
+export interface PublisherEdits {
+  author: Choice | null;
+  tags: Choice[];
+  emojis: string;
+  subtitle: string;
+  youtube: string;
+}
+
+export interface PublisherDraft extends PublisherEdits {
+  id: string;
+  revision: number;
+  // Orders responses that include background progress without invalidating unrelated edits.
+  version?: number;
+  date: string;
+  title: string;
+  cmsId?: string;
+  audioName?: string;
+  audioVersion?: number;
+  image?: { id: string; name: string };
+  transcript?: string;
+  actions: Partial<Record<PublisherAction, PublisherResult>>;
+}
+
+export const cmsFields = [ 'title', 'author', 'tags', 'audio', 'image' ] as const;
 export type CmsField = typeof cmsFields[number];
 
 export interface CmsReview {
@@ -85,3 +145,5 @@ export interface CmsSelection {
   key: string;
   fields: CmsField[];
 }
+
+export { emojiCount, publisherInfoUrl, publisherTexts, youtubeLink } from '../meditations/publisher-text';

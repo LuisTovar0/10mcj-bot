@@ -7,7 +7,8 @@ import config from "./config";
 import { filesFolder } from "./config/constants";
 import type IImageService from "./legacy/gallery/i-image.service";
 import { createMiniAppMedia } from "./service/mini-app-media/media";
-import { getMeditationWorkflows } from "./service/meditations/workflows";
+import { MeditationPublisher } from "./service/meditations/publisher";
+import { getMeditationWorkflows, getPodcastProvider } from "./service/meditations/workflows";
 import { MiniAppJobs } from "./service/telegram-mini-app/jobs";
 import { maxUploadBytes } from "./service/telegram-mini-app/input";
 import IBotUtilsService from "./service/telegram-bot/interfaces/i-bot-utils.service";
@@ -23,8 +24,13 @@ export default (miniApp?: MiniAppServices) => {
   const botUtils = Container.get(config.deps.service.botUtils.name) as IBotUtilsService;
   const lists = Container.get<IListsService>(config.deps.service.lists.name);
 
-  const services = miniApp ?? { telegram: botUtils, lists, media: createMiniAppMedia(), site: getMeditationWorkflows(),
-    channel: process.env.CHANNEL, jobs: new MiniAppJobs() };
+  const services = miniApp ?? (() => {
+    const base = {
+      telegram: botUtils, lists, media: createMiniAppMedia(), site: getMeditationWorkflows(),
+      channel: process.env.CHANNEL, jobs: new MiniAppJobs(),
+    };
+    return { ...base, publisher: new MeditationPublisher(base, getPodcastProvider()) };
+  })();
 
   const getImage = async (encodedId: string) => {
     let id: string;

@@ -28,6 +28,7 @@ interface Entry {
   controller: AbortController;
   output?: Omit<JobOutput, 'deliver'>;
   retryDelivery?: JobOutput['deliver'];
+  publisher?: { draftId: string; onComplete: (job: MiniAppJob) => Promise<void> };
 }
 
 export function publicError(error: unknown) {
@@ -55,7 +56,14 @@ export class MiniAppJobs {
   }
 
   list(owner: number) {
-    return [...this.entries.values()].filter(e => e.owner === owner && this.live(e)).map(e => e.view).reverse();
+    return [ ...this.entries.values() ].filter(e => e.owner === owner && this.live(e)).map(e => e.view).reverse();
+  }
+
+  activeVideo(owner: number, draftId: string) {
+    for (const { owner: editor, publisher, view } of this.entries.values()) {
+      if (editor === owner && publisher?.draftId === draftId && view.kind === 'video' &&
+          (view.state === 'running' || view.delivery === 'pending')) return view;
+    }
   }
 
   find(owner: number, id: string) {
@@ -75,10 +83,10 @@ export class MiniAppJobs {
   }
 
   start(owner: number, kind: MiniAppJobKind, key: string, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>,
-        previewId?: string, audioBytes = uploadLimitBytes) {
+        previewId?: string, audioBytes = uploadLimitBytes, publisher?: Entry['publisher']) {
     const existing = this.previous(owner, kind, key);
     if (existing) return existing;
-    const live = [...this.entries.values()].filter(e => this.live(e));
+    const live = [ ...this.entries.values() ].filter(e => this.live(e));
     const running = live.filter(e => e.view.state === 'running' || e.view.delivery === 'pending');
     if (running.filter(e => e.owner === owner).length >= 2)
       throw new MiniAppError(429, 'Já tens duas tarefas em curso em Resultados. Tenta novamente quando uma terminar.');
@@ -94,9 +102,11 @@ export class MiniAppJobs {
     const id = randomUUID();
     const view: MiniAppJob = {
       id, kind, createdAt: this.now(), state: 'running', previewId,
-      cancellable: ['cover', 'video', 'meditations/suggest'].includes(kind),
+      cancellable: [ 'cover', 'video', 'meditations/suggest' ].includes(kind),
     };
-    const entry: Entry = { owner, key, bytes, view, dir: join(this.root, id), controller: new AbortController() };
+    const entry: Entry = {
+      owner, key, bytes, view, dir: join(this.root, id), controller: new AbortController(), publisher,
+    };
     this.entries.set(id, entry);
     void this.run(entry, work);
     return view;
@@ -134,6 +144,7 @@ export class MiniAppJobs {
       }
       view.expiresAt = this.now() + this.retention;
       setTimeout(() => this.expire(entry), this.retention).unref();
+      await this.complete(entry);
     }
   }
 
@@ -157,12 +168,16 @@ export class MiniAppJobs {
     }
   }
 
+  private async complete(entry: Entry) {
+    await entry.publisher?.onComplete(entry.view).catch(() => console.warn('Mini App job completion could not be saved.'));
+  }
+
   retryDelivery(owner: number, id: string) {
     const entry = this.find(owner, id);
     const { view, retryDelivery } = entry;
     if (view.kind !== 'video' || (!retryDelivery && view.delivery !== 'pending' && view.delivery !== 'sent'))
       throw new MiniAppError(409, 'Não é possível repetir este envio.');
-    if (retryDelivery) void this.deliver(entry, retryDelivery);
+    if (retryDelivery) void this.deliver(entry, retryDelivery).then(() => this.complete(entry));
     return view;
   }
 
