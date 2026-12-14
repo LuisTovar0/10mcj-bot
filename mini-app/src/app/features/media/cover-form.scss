@@ -1,0 +1,131 @@
+.form-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+fieldset, figure {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0;
+  margin-bottom: .5rem;
+  font: var(--mat-sys-label-large);
+}
+
+.colors, .custom-color {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.colors {
+  flex-wrap: wrap;
+
+  button {
+    flex: 1 1 7rem;
+    padding-inline: .75rem;
+    min-height: 48px;
+    white-space: nowrap;
+  }
+
+  [aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--mat-sys-primary);
+  }
+}
+
+.swatch {
+  display: inline-block;
+  vertical-align: middle;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-inline-end: .5rem;
+  border: 1px solid var(--mat-sys-outline);
+  border-radius: 50%;
+}
+
+.custom-color {
+  flex: 2 1 14rem;
+  min-width: 0;
+
+  mat-form-field {
+    flex: 1;
+    min-width: 0;
+  }
+
+  input[type="color"] {
+    width: 3.5rem;
+    height: 3.5rem;
+    padding: .25rem;
+    border: 1px solid var(--mat-sys-outline);
+    border-radius: var(--mat-sys-corner-extra-small);
+    background-color: transparent;
+    cursor: pointer;
+  }
+
+  input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  input::-webkit-color-swatch {
+    border: none;
+  }
+
+  input::-moz-color-swatch {
+    border: none;
+  }
+}
+
+.error {
+  margin-top: .5rem;
+  font: var(--mat-sys-body-medium);
+}
+
+figure {
+  display: grid;
+  gap: .75rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+
+  img {
+    max-width: 100%;
+    max-height: 20rem;
+    border-radius: var(--mat-sys-corner-small);
+    object-fit: contain;
+  }
+
+  &.compact {
+    grid-template-columns: minmax(0, 1fr) minmax(8rem, 1fr);
+
+    img {
+      max-height: 8rem;
+    }
+  }
+}
+
+.choose-background {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--mat-sys-primary);
+  font: var(--mat-sys-label-large);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  &:focus-within {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+}

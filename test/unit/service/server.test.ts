@@ -343,10 +343,25 @@ describe("[Unit] HTTP server", () => {
       assert.equal(channelSends().length, 1);
       assert.match(String(channelSends()[0].form.get('caption')), /Uma manhã nova/);
 
+      const { covers } = fixture;
       await switchTool('Criar capa com IA');
       await page.getByLabel('Título', { exact: true }).fill('Dar graças');
+      assert.equal(await page.getByLabel('Modelo', { exact: true }).count(), 0);
+      await page.getByLabel('Etiqueta especial (opcional)').fill('   ');
+      const code = page.getByLabel('Hexadecimal');
+      const picker = page.getByLabel('Escolher outra cor');
+      await code.fill('xx');
+      assert.ok(await button('Criar capa').isDisabled());
+      await page.getByRole('alert').getByText(/dígitos hexadecimais/).waitFor();
+      await code.fill('#abc');
+      await page.getByRole('group', { name: 'Cor da linha' }).getByRole('alert').waitFor({ state: 'detached' });
+      assert.equal(await picker.inputValue(), '#aabbcc');
+      await picker.fill('#33aa77');
+      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[name="separatorColor"]')?.value === '#33aa77');
       await button('Criar capa').click();
       await openResult('Capa com IA', 'img');
+      assert.deepEqual(covers[0].style, { layout: 'vertical', template: 'regular', separatorColor: '#33aa77' });
+      assert.equal(covers[0].specialTag, null);
 
       let videoAttempts = 0;
       const send = fixture.services.telegram.apiMethod;

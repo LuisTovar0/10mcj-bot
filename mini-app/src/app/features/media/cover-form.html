@@ -1,66 +1,96 @@
 @if (defaults(); as initial) {
-    <form class="form-stack" #form (submit)="create($event, form)">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
-            <mat-label>Título</mat-label>
-            <input matInput type="text" name="title" maxlength="255" required>
-        </mat-form-field>
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always" [hideRequiredMarker]="true">
-            <mat-label>Data</mat-label>
-            <input matInput type="date" name="date" [value]="initial.date" required>
-        </mat-form-field>
-        <div class="grid gap-4 sm:grid-cols-2">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Disposição</mat-label>
-                <select matNativeControl name="layout" [value]="initial.layout">
-                    <option value="vertical">Vertical</option>
-                    <option value="horizontal">Horizontal</option>
-                </select>
-            </mat-form-field>
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Modelo</mat-label>
-                <select matNativeControl
-                        #model
-                        name="template"
-                        [value]="template()"
-                        (change)="template.set(model.value)">
-                    <option value="regular">Regular</option>
-                    <option value="special">Especial</option>
-                </select>
-            </mat-form-field>
-        </div>
-        @if (template() === "special") {
+    <form class="form-stack" #form (submit)="create($event)">
+        @if (!settingsOnly()) {
             <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
-                <mat-label>Etiqueta especial</mat-label>
-                <input matInput type="text" name="specialTag" maxlength="255" required>
+                <mat-label>Título</mat-label>
+                <input matInput type="text" name="title" maxlength="255" required>
+            </mat-form-field>
+            <mat-form-field appearance="outline"
+                            subscriptSizing="dynamic"
+                            floatLabel="always"
+                            [hideRequiredMarker]="true">
+                <mat-label>Data</mat-label>
+                <input matInput type="date" name="date" [value]="initial.date" required>
             </mat-form-field>
         }
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always" [hideRequiredMarker]="true">
-            <mat-label>Cor da linha</mat-label>
-            <input matInput
-                   class="color-input"
-                   name="separatorColor"
-                   type="color"
-                   [value]="initial.separatorColor"
-                   required>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Disposição</mat-label>
+            <select matNativeControl name="layout" [value]="initial.layout">
+                <option value="vertical">Vertical</option>
+                <option value="horizontal">Horizontal</option>
+            </select>
         </mat-form-field>
-        <mat-card appearance="outlined">
-            <mat-card-content>
-                <p>{{ uploadUrl() ? "Nova imagem de fundo" : initial.backgroundLabel }}</p>
-                <img class="media-preview" [src]="uploadUrl() || backgroundUrl()" alt="Imagem de fundo da capa">
-            </mat-card-content>
-        </mat-card>
-        <label class="file-field">Substituir imagem de fundo (opcional)
-            <input #photo name="background" type="file" accept="image/jpeg,image/png" (change)="showPhoto(photo)">
-        </label>
-        <p role="alert" class="error">{{ error() }}</p>
-        <button matButton="filled" type="submit" [disabled]="jobs.submitting('cover') || api.expired()">
-            {{ jobs.submitting('cover') ? "A enviar…" : "Criar capa" }}
-        </button>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Etiqueta especial (opcional)</mat-label>
+            <input matInput #tag type="text" name="specialTag" maxlength="255" (input)="specialTag.set(tag.value)">
+            <mat-hint>{{ specialTag().trim() ? "A capa usa o modelo especial." : "Sem etiqueta, a capa usa o modelo regular." }}</mat-hint>
+        </mat-form-field>
+
+        <fieldset>
+            <legend>Cor da linha</legend>
+            <div class="colors">
+                @for (preset of [ { label: "Azul", color: initial.separatorColors.blue },
+                    { label: "Amarela", color: initial.separatorColors.yellow } ]; track preset.color) {
+                    @let selected = hex() === preset.color;
+                    <button type="button" [matButton]="selected ? 'tonal' : 'outlined'"
+                            [attr.aria-pressed]="selected" (click)="color.set(preset.color)">
+                        <span class="swatch" [style.background-color]="preset.color"></span>{{ preset.label }}
+                    </button>
+                }
+                <div class="custom-color">
+                    <input type="color" #picker aria-label="Escolher outra cor" title="Escolher outra cor"
+                           [value]="hex() || initial.separatorColor" (input)="color.set(picker.value)">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Hexadecimal</mat-label>
+                        <input matInput #code type="text" name="separatorColor" autocomplete="off" spellcheck="false"
+                               [value]="color()" (input)="color.set(code.value)" [attr.aria-invalid]="!hex()">
+                    </mat-form-field>
+                </div>
+            </div>
+            @if (!hex()) {
+                <p class="error" role="alert">Usa 3 ou 6 dígitos hexadecimais, como #09A ou #0096AA.</p>
+            }
+        </fieldset>
+
+        <figure [class.compact]="settingsOnly()">
+            <img [src]="uploadUrl() || backgroundUrl()" alt="Imagem de fundo da capa">
+            <figcaption>
+                <p class="hint">{{ uploadUrl() ? photo.files?.[0]?.name : initial.backgroundLabel }}</p>
+                <p class="hint">{{ photoUploadHint }}</p>
+                <div class="actions">
+                    <label class="choose-background">Alterar fundo
+                        <input #photo
+                               name="background"
+                               type="file"
+                               accept="image/jpeg,image/png"
+                               (change)="showPhoto(photo)">
+                    </label>
+                    @if (uploadUrl() || photo.validationMessage) {
+                        <button matButton type="button" (click)="photo.value = ''; showPhoto(photo)">Repor fundo
+                        </button>
+                    }
+                </div>
+            </figcaption>
+        </figure>
+        @if (!settingsOnly()) {
+            <p role="alert" class="error">{{ error() }}</p>
+            <button matButton="filled"
+                    type="submit"
+                    aria-label="Criar capa"
+                    [disabled]="jobs.submitting('cover') || !ready()">
+                @if (jobs.submitting('cover')) {
+                    <app-task-progress label="A enviar pedido de capa" [size]="18" />
+                } @else {
+                    Criar capa
+                }
+            </button>
+        }
     </form>
 } @else if (loading()) {
-    <mat-progress-bar mode="indeterminate" aria-label="A carregar os dados da capa" />
-    <p role="status">A carregar os dados da capa…</p>
+    <app-task-progress label="A carregar os dados da capa" />
 } @else {
     <p role="alert" class="error">{{ error() }}</p>
-    <button matButton="outlined" type="button" [disabled]="api.expired()" (click)="load()">Tentar novamente</button>
+    <button matButton="outlined" type="button" [disabled]="!settingsOnly() && api.expired()" (click)="load()">Tentar
+        novamente
+    </button>
 }
