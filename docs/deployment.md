@@ -32,15 +32,15 @@ The gallery is publicly accessible at `https://10mcj-bot.fly.dev/images`.
 
 ## Telegram Mini App
 
-The worker serves the Mini App at `https://10mcj-bot.fly.dev/mini-app`. On startup it
-uses the `MINI_APP_URL` in `fly.toml` to register **Abrir** as the default private-chat
-menu button. To try it with a development bot, set that bot’s `MINI_APP_URL` to the
-public HTTPS URL of its own server, including `/mini-app`, and restart it.
+The worker serves the Mini App at `https://10mcj-bot.fly.dev/mini-app`. The bot leaves
+Telegram’s menu settings unchanged on startup.
 
-To also show **Launch app** on the bot’s profile, open **/mybots → select the bot →
-Bot Settings → Configure Mini App → Enable Mini App** in BotFather. Use the same HTTPS
-URL. You can then open the popup from the profile or the private chat.
-[Telegram Mini App launch options](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)
+To add or update
+the [private-chat menu button](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button),
+send `/setmenubutton` to [@BotFather](https://t.me/BotFather), select the bot, enter the HTTPS
+URL above and use **Abrir** as the label. To also show **Launch app** on the bot’s profile,
+configure its [Main Mini App](https://core.telegram.org/bots/webapps#launching-the-main-mini-app)
+in BotFather with the same URL.
 
 The meditation publisher stores one active draft per editor in MongoDB. Uploaded media
 uses the `meditation_draft_media` GridFS bucket. Keep the existing MongoDB backup and

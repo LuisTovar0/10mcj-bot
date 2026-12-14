@@ -2,18 +2,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tempFolder } from "../../../config/constants";
 import type { MediaReservation } from "../../../persistence/repos/interfaces/i-media-quota.repo";
-import { acquireVideoRenderer, type VideoRender, videoTimeoutMs } from "../../mini-app-media/video-render";
 import type IVideoService from "../../interfaces/i-video.service";
 import { VideoInputError } from "../../interfaces/i-video.service";
+import { telegramDownloadLimitMb, videoAudioLimitMinutes } from "../../media-limits";
+import { acquireVideoRenderer, type VideoRender, videoTimeoutMs } from "../../mini-app-media/video-render";
+import { checkTelegramAttachmentSize, saveTelegramAttachment } from "../attachments";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../bot-menu";
 import type IBotUtilsService from "../interfaces/i-bot-utils.service";
-import type { default as IConvoMemoryService, Convo, VideoDraft } from "../interfaces/i-convo-memory.service";
+import type { Convo, default as IConvoMemoryService, VideoDraft } from "../interfaces/i-convo-memory.service";
 import type IListsService from "../interfaces/i-lists.service";
 import type MediaQuota from "../media-quota";
 import { type PrivateChatUpdate, privateSender } from "../telegram-user-id";
 import type { Message } from "../types/model";
-import { checkTelegramAttachmentSize, saveTelegramAttachment } from "../attachments";
-import { telegramDownloadLimitMb, videoAudioLimitMinutes } from "../../media-limits";
 import { videoUpload } from "./video-files";
 
 const askAudio = `Envia o ficheiro de áudio da meditação como áudio no Telegram (até ${ telegramDownloadLimitMb } MB e menos de ${ videoAudioLimitMinutes } minutos).`;
@@ -58,7 +58,7 @@ export class VideoCommands {
       try {
         checkTelegramAttachmentSize(input, file.size);
       } catch (error) {
-        await menu.attachmentPrompt(chatId, convo, error, 'video');
+        await menu.prompt(chatId, convo, error.message);
         return true;
       }
       draft[input] = file.id;
@@ -126,7 +126,7 @@ export class VideoCommands {
         else if (error instanceof VideoInputError) {
           delete convo.data.video[error.input];
           this.active = undefined;
-          return menu.attachmentPrompt(chatId, convo, error, 'video');
+          return menu.prompt(chatId, convo, error.message);
         }
         this.active = undefined;
         await menu.prompt(chatId, convo, message);

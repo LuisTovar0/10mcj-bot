@@ -5,7 +5,8 @@ It prepares captioned audio for Telegram, formats text for Signal, and creates c
 
 ## Using the Telegram bot
 
-Tap **Abrir** in the bot’s private chat to open the Mini App. Enter the YouTube link, title
+Open the Mini App from the bot’s profile or tap **Abrir** in the private chat if the
+[menu button is configured](docs/deployment.md#telegram-mini-app). Enter the YouTube link, title
 and optional subtitle, or paste the existing meditation text. Preview both versions, share
 the Telegram version to a chat you choose, or copy the Signal version. Add an MP3 to
 prepare an audio preview with its caption.
@@ -28,10 +29,13 @@ Use `/pt` to see the general and meditation commands available to you,
 Uploads in the Mini App can be up to **30 MB per file (31,457,280 bytes)**. Cover backgrounds
 and meditation images can be JPEG or PNG files up to **64 megapixels**. The app automatically
 resizes them to fit within 2,000 × 2,000 pixels while preserving their proportions. The bot can
-download Telegram attachments up to **20 MB per file (20,971,520 bytes)**. For a larger
-attachment, use **Abrir aplicação** when the corresponding tool is available.
+download Telegram attachments up to **20 MB per file (20,971,520 bytes)**. For larger files
+within the Mini App limit, open the relevant tool in the app and upload the file there.
 
 ### Publish a new meditation
+
+To publish to the website in chat, use `/pt_med_publish` or choose **Publicar meditação**
+in `/pt_meditacoes`. Follow the prompts and confirm the details before publishing.
 
 Open **Meditações → Publicar meditação** in the Mini App. Confirm the date, title, and
 audio, then choose the author, tags, and image for the site. Upload MP3, OGG, MP4, Opus,

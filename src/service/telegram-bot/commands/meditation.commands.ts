@@ -1,15 +1,13 @@
 import { VideoInputError } from '../../interfaces/i-video.service';
 import { telegramDownloadLimitMb } from '../../media-limits';
 import {
-  type Choice, displayDate, lisbonDay, type Meditation, meditationCheckIcon, meditationStatusLabels, MeditationError,
-  type MeditationLookup, parseDate,
+  type Choice, displayDate, lisbonDay, type Meditation, meditationCheckIcon, MeditationError, type MeditationLookup,
+  meditationStatusLabels, parseDate,
 } from '../../meditations/meditation';
 import { podcastLabel } from '../../meditations/podcast';
 import { getMeditationWorkflows } from '../../meditations/workflows';
 import { checkTelegramAttachmentSize, readTelegramAttachment } from '../attachments';
-import {
-  type BotMenu, menuButton, miniAppToolUrl, type MiniAppUploadView, type RegisterMenuAction, startWorkflow,
-} from '../bot-menu';
+import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from '../bot-menu';
 import type IBotUtilsService from '../interfaces/i-bot-utils.service';
 import type { Convo, default as IConvoMemoryService } from '../interfaces/i-convo-memory.service';
 import type IListsService from '../interfaces/i-lists.service';
@@ -41,11 +39,6 @@ const datePrompt = 'Envia a data no formato DD/MM/AAAA.';
 const inactive = 'Esta ação já não está disponível. Abre /pt_meditacoes.';
 const back = [ [ menuButton('Meditações', 'pt_meditacoes') ] ];
 const attachmentHint = `(até ${ telegramDownloadLimitMb } MB)`;
-
-function uploadView(step: Step): MiniAppUploadView {
-  if (step === 'photo' || step === 'imageReview') return 'find';
-  return step === 'mp3' ? 'suggest' : 'publicar';
-}
 
 function isWorkflow(convo: Convo | null): convo is Workflow {
   return convo?.command === 'pt_meditacoes' && 'meditation' in convo.data;
@@ -79,13 +72,9 @@ export class MeditationCommands {
   constructor(private convos: IConvoMemoryService, private lists: IListsService, private api: IBotUtilsService,
               private inChat: (id: number, work: () => Promise<void>) => Promise<void>) {}
 
-  private get publisherUrl() {
-    return miniAppToolUrl('publicar');
-  }
-
   private get emojiSuggestionsEnabled() { return this.workflows.transcriptEnabled && this.workflows.textEnabled; }
 
-  get enabled() { return this.workflows.enabled || !!this.publisherUrl || this.emojiSuggestionsEnabled; }
+  get enabled() { return this.workflows.enabled || this.emojiSuggestionsEnabled; }
 
   cancel(id: number) { this.jobs.get(id)?.abort(); }
 
@@ -102,9 +91,7 @@ export class MeditationCommands {
         rows.push([ menuButton('Alterar imagem', 'pt_med_image') ]);
       }
       if (this.emojiSuggestionsEnabled) rows.push([ menuButton('Sugerir emojis com IA', 'pt_med_emojis') ]);
-      const url = this.publisherUrl;
-      if (url) rows.push([ { text: 'Publicar meditação', web_app: { url } } ]);
-      else if (this.workflows.enabled) rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ]);
+      if (this.workflows.enabled) rows.push([ menuButton('Publicar meditação', 'pt_med_publish') ]);
       rows.push(cancel);
       if (isWorkflow(current)) {
         this.cancel(msg.chat.id);
@@ -142,7 +129,7 @@ export class MeditationCommands {
         await menu.prompt(msg.chat.id, convo, 'Envia o título da meditação para sugerir emojis.');
       });
     }
-    if (!this.workflows.enabled && !this.publisherUrl) return;
+    if (!this.workflows.enabled) return;
 
     action('pt_med_list', [ 'menu' ], async (msg, convo, draft) => {
       draft.records = await this.workflows.upcoming();
@@ -162,13 +149,6 @@ export class MeditationCommands {
       await menu.prompt(msg.chat.id, convo, datePrompt);
     });
     action('pt_med_publish', [ 'menu' ], async (msg, convo, draft) => {
-      const url = this.publisherUrl;
-      if (url) {
-        await menu.send(msg.chat.id, 'Abre a aplicação para preparar e publicar a meditação.',
-            [ [ { text: 'Publicar meditação', web_app: { url } } ] ]);
-        await this.convos.delete(msg.chat.id);
-        return;
-      }
       Object.assign(draft, await this.workflows.choices());
       draft.step = 'publishDate';
       await menu.prompt(msg.chat.id, convo, datePrompt);
@@ -228,7 +208,7 @@ export class MeditationCommands {
         await this.input(msg, menu, convo, convo.data.meditation);
       } catch (error) {
         if (!(error instanceof VideoInputError)) throw error;
-        await menu.attachmentPrompt(id, convo, error, uploadView(convo.data.meditation.step));
+        await menu.prompt(id, convo, error.message);
       }
     });
     return true;
@@ -352,7 +332,7 @@ export class MeditationCommands {
       if (replacing || error.input === 'audio') delete draft.file;
       else delete draft.photo;
       draft.step = replacing ? 'photo' : error.input === 'audio' ? 'audio' : 'publishPhoto';
-      return menu.attachmentPrompt(id, convo, error, uploadView(draft.step));
+      return menu.prompt(id, convo, error.message);
     }
 
     await this.convos.delete(id);
@@ -421,7 +401,7 @@ export class MeditationCommands {
             await this.lists.ensureEditor(msg, true);
             this.jobs.delete(id);
             draft.step = forEmojis ? 'emojisMp3' : 'mp3';
-            await menu.attachmentPrompt(id, convo, error, uploadView(draft.step));
+            await menu.prompt(id, convo, error.message);
           });
         }
         messages = [ error instanceof MeditationError ? error.message

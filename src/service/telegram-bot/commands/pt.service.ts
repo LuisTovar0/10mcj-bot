@@ -2,16 +2,16 @@ import { createReadStream, openAsBlob } from "node:fs";
 import { Inject, Service } from "typedi";
 import config from "../../../config";
 import { tempFolder } from "../../../config/constants";
-import { prepareAudio, sendPreparedAudio } from '../../meditation-workflows/audio';
 import { VideoInputError } from "../../interfaces/i-video.service";
 import { telegramDownloadLimitMb } from "../../media-limits";
+import { prepareAudio, sendPreparedAudio } from '../../meditation-workflows/audio';
 import { checkTelegramAttachmentSize, saveTelegramAttachment } from "../attachments";
+import BotError from "../bot-error";
+import { type BotMenu, type RegisterMenuAction, startWorkflow } from "../bot-menu";
 import IBotUtilsService from "../interfaces/i-bot-utils.service";
 import IConvoMemoryService, { ConvoError } from "../interfaces/i-convo-memory.service";
 import IListsService from "../interfaces/i-lists.service";
 import IPtService from "../interfaces/i-pt.service";
-import BotError from "../bot-error";
-import { type BotMenu, type RegisterMenuAction, startWorkflow } from "../bot-menu";
 import * as textFormatting from "../text-formatting.service";
 import { ReplyQueue } from "../types/botgram";
 import { InputFile, Message, messageAudio, messageText } from "../types/model";
@@ -60,7 +60,7 @@ export default class PtService implements IPtService {
       await saveTelegramAttachment(this.botUtils, 'audio', msg.file.id, `${ tempFolder }/${ chatId }`, AbortSignal.timeout(90_000));
     } catch (error) {
       if (!(error instanceof VideoInputError)) throw error;
-      return menu.attachmentPrompt(chatId, await this.convoService.wholeConvo(chatId), error, 'audio');
+      return menu.prompt(chatId, await this.convoService.wholeConvo(chatId), error.message);
     }
     await this.convoService.setAudio(chatId, true);
     if (await this.convoService.getText(chatId))

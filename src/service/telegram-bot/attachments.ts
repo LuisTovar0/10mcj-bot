@@ -2,24 +2,21 @@ import { open, rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { fetchChecked } from '../fetch-checked';
 import { type VideoInput, VideoInputError } from '../interfaces/i-video.service';
-import {
-  emptyFile, telegramDownloadLimitBytes, telegramDownloadLimitMb, uploadLimitBytes, uploadTooLarge,
-} from '../media-limits';
+import { emptyFile, telegramDownloadLimitBytes, telegramDownloadLimitMb } from '../media-limits';
 import type IBotUtilsService from './interfaces/i-bot-utils.service';
 
 type FileApi = Pick<IBotUtilsService, 'methodsUrl' | 'filesUrl'>;
 
 export class TelegramAttachmentTooLarge extends VideoInputError {
-  constructor(input: VideoInput, readonly exceedsUploadLimit = false) {
-    super(input, exceedsUploadLimit ? uploadTooLarge :
-        `O Telegram só permite ao bot descarregar ficheiros até ${ telegramDownloadLimitMb } MB. Envia um ficheiro mais pequeno.`);
+  constructor(input: VideoInput) {
+    super(input, `O Telegram só permite ao bot descarregar ficheiros até ${ telegramDownloadLimitMb } MB. ` +
+        'Envia um ficheiro mais pequeno.');
   }
 }
 
 export function checkTelegramAttachmentSize(input: VideoInput, size?: number) {
   if (size === 0) throw new VideoInputError(input, emptyFile);
-  if (size !== undefined && size > telegramDownloadLimitBytes)
-    throw new TelegramAttachmentTooLarge(input, size > uploadLimitBytes);
+  if (size !== undefined && size > telegramDownloadLimitBytes) throw new TelegramAttachmentTooLarge(input);
 }
 
 async function* attachmentChunks(api: FileApi, input: VideoInput, id: string, signal: AbortSignal) {

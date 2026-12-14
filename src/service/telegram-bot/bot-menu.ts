@@ -1,10 +1,8 @@
-import type { default as IConvoMemoryService, Convo } from "./interfaces/i-convo-memory.service";
+import type { CommandName } from "./bot-commands";
+import type { Convo, default as IConvoMemoryService } from "./interfaces/i-convo-memory.service";
 import type { PrivateChatUpdate } from "./telegram-user-id";
 import type { Bot } from "./types/botgram";
 import type { InlineKeyboardButton, Message } from "./types/model";
-import type { CommandName } from "./bot-commands";
-import { TelegramAttachmentTooLarge } from "./attachments";
-import { uploadLimitMb } from "../media-limits";
 
 type MenuAction = CommandName | 'thumbnail_create' | 'thumbnail_title' | 'thumbnail_date' | 'thumbnail_background'
     | 'thumbnail_date_back' | 'thumbnail_color_back' | 'thumbnail_tag' | 'thumbnail_tag_back' | 'thumbnail_tag_clear'
@@ -16,15 +14,6 @@ export type MenuHandler = (update: PrivateChatUpdate) => Promise<void>;
 export type RegisterMenuAction = (action: MenuAction, handler: MenuHandler, slashCommand?: boolean) => void;
 
 export const menuPrefix = 'menu:';
-
-export type MiniAppUploadView = 'audio' | 'capa' | 'video' | 'find' | 'suggest' | 'publicar';
-
-export function miniAppToolUrl(view: MiniAppUploadView): string | undefined {
-  const url = URL.parse(process.env.MINI_APP_URL ?? '');
-  if (url?.protocol !== 'https:' || url.username || url.password || url.hash) return;
-  url.searchParams.set('view', view);
-  return url.href;
-}
 
 interface ActiveKeyboard {
   messageId: number;
@@ -113,13 +102,6 @@ export class BotMenu {
   async prompt(chatId: number, workflow: Convo | null, text: string): Promise<void> {
     if (workflow) await this.send(chatId, text, [ [ menuButton('Cancelar tarefa', 'cancel') ] ], workflow);
     else this.bot.reply(chatId).text(text);
-  }
-
-  async attachmentPrompt(chatId: number, workflow: Convo | null, error: Error, view?: MiniAppUploadView): Promise<void> {
-    const url = view && error instanceof TelegramAttachmentTooLarge && !error.exceedsUploadLimit && miniAppToolUrl(view);
-    if (!url || !workflow) return this.prompt(chatId, workflow, error.message);
-    await this.send(chatId, `${ error.message } Na aplicação, podes enviar ficheiros até ${ uploadLimitMb } MB.`,
-        [ [ { text: 'Abrir aplicação', web_app: { url } } ], [ menuButton('Cancelar tarefa', 'cancel') ] ], workflow);
   }
 
   consume(chatId: number, messageId: number, action: string): boolean {

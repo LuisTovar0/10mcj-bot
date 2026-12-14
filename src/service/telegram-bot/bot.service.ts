@@ -21,16 +21,6 @@ import type { messageCommand } from "./types/model";
 
 const botgram = require("botgram");
 
-export async function configureMiniAppButton(api: Pick<IBotUtilsService, 'apiMethod'>, url?: string) {
-  if (!url) return;
-  const parsed = URL.parse(url);
-  if (parsed?.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash)
-    throw new Error('MINI_APP_URL must be an HTTPS URL without credentials or a fragment.');
-  const form = new FormData();
-  form.set('menu_button', JSON.stringify({ type: 'web_app', text: 'Abrir', web_app: { url: parsed.href } }));
-  await api.apiMethod('setChatMenuButton', form, AbortSignal.timeout(10_000));
-}
-
 @Service()
 export default class BotService implements IBotService {
 
@@ -57,11 +47,6 @@ export default class BotService implements IBotService {
   async run() {
     const bot: Bot = botgram(this.token);
     this.registerCommands(bot);
-    try {
-      await configureMiniAppButton(this.botUtils, process.env.MINI_APP_URL);
-    } catch (error) {
-      console.error('Could not configure the Telegram Mini App menu button.', error.message);
-    }
     this.botUtils.notifyAdmin('Bot is running in ' + config.runningEnv);
   }
 

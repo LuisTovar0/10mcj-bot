@@ -1,22 +1,22 @@
 import moment from "moment";
 import { Inject, Service } from "typedi";
 import config from "../../../../config";
-import { CoverPreferences, backgroundHash, coverDateLabel, coverDate } from "../../../thumbnail/cover-preferences";
 import type { ThumbnailBackground } from "../../../../domain/simple-user";
 import {
   defaultThumbnailStyle, parseSeparatorColor, separatorColors, type ThumbnailStyle,
 } from "../../../../domain/thumbnail-style";
 import type { MediaReservation } from "../../../../persistence/repos/interfaces/i-media-quota.repo";
-import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
-import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
 import { VideoInputError } from "../../../interfaces/i-video.service";
 import { telegramDownloadLimitMb } from "../../../media-limits";
+import type AiThumbnailService from "../../../thumbnail/ai-thumbnail.service";
+import { backgroundHash, coverDate, coverDateLabel, CoverPreferences } from "../../../thumbnail/cover-preferences";
+import type { ThumbnailState } from "../../../thumbnail/interfaces/i-ai-thumbnail.provider";
 import { checkTelegramAttachmentSize, readTelegramAttachment, TelegramAttachmentTooLarge } from "../../attachments";
 import type { RegisterCommand } from "../../bot-commands";
 import BotError from "../../bot-error";
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from "../../bot-menu";
 import type IBotUtilsService from "../../interfaces/i-bot-utils.service";
-import type { default as IConvoMemoryService, Convo, ThumbnailDraft } from "../../interfaces/i-convo-memory.service";
+import type { Convo, default as IConvoMemoryService, ThumbnailDraft } from "../../interfaces/i-convo-memory.service";
 import type IListsService from "../../interfaces/i-lists.service";
 import type MediaQuota from "../../media-quota";
 import { type PrivateChatUpdate, privateSender } from "../../telegram-user-id";
@@ -276,7 +276,7 @@ export default class ThumbnailCommands {
       checkTelegramAttachmentSize('photo', file.size);
       photo = await this.readBackground(file.id);
     } catch (error) {
-      if (error instanceof VideoInputError) return menu.attachmentPrompt(chatId, workflow, error, 'capa');
+      if (error instanceof VideoInputError) return menu.prompt(chatId, workflow, error.message);
       return this.promptForDraftField(menu, chatId, workflow, 'background', unavailableBackground);
     }
     workflow.data.thumbnail.background = { kind: 'telegram', id: file.id };
@@ -299,7 +299,7 @@ export default class ThumbnailCommands {
       } catch (error) {
         if (error instanceof TelegramAttachmentTooLarge) {
           workflow.data.thumbnail.step = 'background';
-          return menu.attachmentPrompt(chatId, workflow, error, 'capa');
+          return menu.prompt(chatId, workflow, error.message);
         }
       }
     } else photo = await this.preferences.load(chatId, background, id => this.readBackground(id));

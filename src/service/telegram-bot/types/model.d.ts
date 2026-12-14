@@ -389,7 +389,6 @@ export type KeyboardRow = KeyboardButton | KeyboardButton[];
 
 export interface InlineKeyboardButton {
   text: string;
-  web_app?: { url: string };
   url?: string;
   callback_data?: string;
   switch_inline_query?: string;

@@ -77,12 +77,14 @@ Open `http://localhost:4200/mini-app/`. The dev server proxies the Mini App API 
 `127.0.0.1:15000`. If you changed the bot's host port, set `MINI_APP_BOT_PORT` when starting
 the Angular dev server.
 
-For an authenticated test, point an HTTPS tunnel at the Compose port and set the development
-bot’s `MINI_APP_URL` to the tunnel URL ending in `/mini-app`. Apply the setting with
-`docker compose up -d --force-recreate --wait bot` and tap **Abrir** in the development bot’s
-private chat. To test with live reload in Telegram, point the tunnel at port `4200`, pass its
-hostname as `--allowed-hosts <tunnel-hostname>` to `bun run dev:mini-app`, and update the
-development bot's `MINI_APP_URL` to that tunnel's HTTPS URL ending in `/mini-app/`.
+For an authenticated test, point an HTTPS tunnel at the Compose port. In [@BotFather](https://t.me/BotFather),
+use [`/setmenubutton`](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)
+for the development bot. Enter the tunnel URL ending in `/mini-app` and label the button **Abrir**.
+Tap **Abrir** in the development bot’s private chat.
+
+For live reload in Telegram, point the tunnel at port `4200`, pass its hostname as
+`--allowed-hosts <tunnel-hostname>` to `bun run dev:mini-app`, and update the development bot’s
+menu button in BotFather to use the tunnel URL ending in `/mini-app/`.
 
 ## Production image on a Docker host
 

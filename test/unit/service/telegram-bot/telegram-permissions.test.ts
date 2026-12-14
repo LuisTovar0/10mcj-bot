@@ -20,6 +20,7 @@ import type IInRequestService from "../../../../src/service/interfaces/i-in-requ
 import type ISimpleUserService from "../../../../src/service/interfaces/i-simple-user.service";
 import type IVideoService from "../../../../src/service/interfaces/i-video.service";
 import { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
+import { telegramDownloadLimitBytes } from "../../../../src/service/media-limits";
 import { mediaDirectory, TagSuggestions } from "../../../../src/service/meditations/media";
 import { displayDate, lisbonDay } from "../../../../src/service/meditations/meditation";
 import { MeditationSite } from "../../../../src/service/meditations/site";
@@ -28,11 +29,10 @@ import { YoutubeCatalog } from "../../../../src/service/meditations/youtube";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 import { TelegramChatUnavailable } from "../../../../src/service/telegram-bot/telegram-rejection";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
-import { getFullInfo, theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
+import { theDate } from "../../../../src/service/telegram-bot/text-formatting.service";
 import type { Bot } from "../../../../src/service/telegram-bot/types/botgram";
 import type { InlineKeyboardButton } from "../../../../src/service/telegram-bot/types/model";
 import type AiThumbnailService from "../../../../src/service/thumbnail/ai-thumbnail.service";
-import { telegramDownloadLimitBytes, uploadLimitBytes, uploadTooLarge } from "../../../../src/service/media-limits";
 
 const adminId = 9000000401;
 const editorId = 9000000402;
@@ -473,26 +473,11 @@ describe("Telegram permissions through Botgram", () => {
     try {
       await botService.run();
       assert.deepEqual(notifications, [ 'Bot is running in production' ]);
+      assert.deepEqual(telegramMethods, []);
     } finally {
       await setImmediate();
       prototype.autodetect = autodetect;
     }
-  });
-
-  it('sets the default Telegram Mini App button only when an HTTPS URL is configured', async () => {
-    const { configureMiniAppButton } = require('../../../../src/service/telegram-bot/bot.service') as
-        typeof import('../../../../src/service/telegram-bot/bot.service');
-    const api = new BotUtilsService();
-    await configureMiniAppButton(api);
-    await assert.rejects(configureMiniAppButton(api, 'http://example.test/mini-app'), /HTTPS/);
-    assert.deepEqual(telegramMethods, []);
-    const url = 'https://example.test/mini-app';
-    await configureMiniAppButton(api, url);
-    assert.deepEqual(telegramMethods, [ 'setChatMenuButton' ]);
-    assert.equal(telegramUploads[0].has('chat_id'), false);
-    assert.deepEqual(JSON.parse(String(telegramUploads[0].get('menu_button'))), {
-      type: 'web_app', text: 'Abrir', web_app: { url },
-    });
   });
 
   it('restricts the meditations menu and rechecks access on navigation, uploads and confirmation', async () => {
@@ -609,19 +594,18 @@ describe("Telegram permissions through Botgram", () => {
     assert.match(replies.at(-1)!, /blacklisted/);
   });
 
-  it('opens the meditation publisher directly from the private editor menu', async () => {
-    const previous = process.env.MINI_APP_URL;
-    process.env.MINI_APP_URL = 'https://bot.example.test/mini-app';
+  it('starts the in-chat publication workflow from the private editor menu', async () => {
+    const choices = MeditationSite.prototype.choices;
+    MeditationSite.prototype.choices = async () => ({ authors: [], tags: [] });
     try {
       await whitelist.add(editorId);
       await send(editorId, '/pt_meditacoes');
-      const publish = keyboard?.flat().find(item => item.text === 'Publicar meditação');
-      assert.deepEqual(publish, {
-        text: 'Publicar meditação', web_app: { url: 'https://bot.example.test/mini-app?view=publicar' },
-      });
+      await press(editorId, button('Publicar meditação'));
+      assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
+      await send(editorId, '01/02/2031');
+      assert.match(replies.at(-1)!, /Envia o título/);
     } finally {
-      if (previous === undefined) delete process.env.MINI_APP_URL;
-      else process.env.MINI_APP_URL = previous;
+      MeditationSite.prototype.choices = choices;
     }
   });
 
@@ -630,12 +614,12 @@ describe("Telegram permissions through Botgram", () => {
     const transcriptEnabled = Object.getOwnPropertyDescriptor(workflows, 'transcriptEnabled')!;
     const textEnabled = Object.getOwnPropertyDescriptor(workflows, 'textEnabled')!;
     const { transcript, emojis } = workflows;
-    const previousEnv = new Map([ 'MEDITATIONS_URL', 'MINI_APP_URL' ].map(key => [ key, process.env[key] ]));
+    const previousEnv = process.env.MEDITATIONS_URL;
     const calls: string[][] = [];
     const options = [ '🙏🕊️', '🌿📖', '❤️🌅🤲', '💡🎧🌱🫶', '🕯️🤫' ];
     const sent: { text: string; reply_markup?: { inline_keyboard: InlineKeyboardButton[][] } }[] = [];
     try {
-      for (const key of previousEnv.keys()) delete process.env[key];
+      delete process.env.MEDITATIONS_URL;
       Object.defineProperty(workflows, 'transcriptEnabled', { ...transcriptEnabled, get: () => true });
       Object.defineProperty(workflows, 'textEnabled', { ...textEnabled, get: () => true });
       workflows.transcript = async audio => {
@@ -701,10 +685,8 @@ describe("Telegram permissions through Botgram", () => {
       Object.defineProperty(workflows, 'textEnabled', textEnabled);
       workflows.transcript = transcript;
       workflows.emojis = emojis;
-      for (const [ key, value ] of previousEnv) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+      if (previousEnv === undefined) delete process.env.MEDITATIONS_URL;
+      else process.env.MEDITATIONS_URL = previousEnv;
     }
   });
 
@@ -1182,31 +1164,20 @@ describe("Telegram permissions through Botgram", () => {
     assert.equal(videoOutput, undefined);
   });
 
-  it('rejects large preview attachments before lookup and offers the appropriate upload tool', async () => {
-    const previous = process.env.MINI_APP_URL;
-    process.env.MINI_APP_URL = 'https://bot.example.test/mini-app';
-    try {
-      await send(editorId, '/pt_testar');
-      await send(editorId, text);
-      await send(editorId, { audio: { ...audio.audio, file_size: telegramDownloadLimitBytes + 1 } });
+  it('keeps the preview draft in chat after oversized attachments and accepts a retry at the limit', async () => {
+    await send(editorId, '/pt_testar');
+    await send(editorId, text);
+    for (const size of [ telegramDownloadLimitBytes + 1, 2 * telegramDownloadLimitBytes ]) {
+      await send(editorId, { audio: { ...audio.audio, file_size: size } });
       assert.deepEqual(downloadedFiles, []);
-      assert.match(replies.at(-1)!, /Na aplicação, podes enviar ficheiros até 30 MB/);
-      assert.deepEqual(keyboard?.flat().find(key => key.web_app)?.web_app,
-          { url: 'https://bot.example.test/mini-app?view=audio' });
+      assert.match(replies.at(-1)!, /descarregar ficheiros até 20 MB/);
+      assert.deepEqual(keyboard?.flat().map(key => key.text), [ 'Cancelar tarefa' ]);
       assert.equal(await memory.hasAudio(editorId), false);
       assert.ok(await memory.getText(editorId));
-
-      await send(editorId, { audio: { ...audio.audio, file_size: uploadLimitBytes + 1 } });
-      assert.deepEqual(downloadedFiles, []);
-      assert.equal(replies.at(-1), uploadTooLarge);
-      assert.ok(keyboard?.flat().every(key => !key.web_app));
-      await send(editorId, { audio: { ...audio.audio, file_size: telegramDownloadLimitBytes } });
-      assert.deepEqual(downloadedFiles, [ 'audio' ]);
-      assert.deepEqual(telegramMethods, [ 'sendAudio' ]);
-    } finally {
-      if (previous === undefined) delete process.env.MINI_APP_URL;
-      else process.env.MINI_APP_URL = previous;
     }
+    await send(editorId, { audio: { ...audio.audio, file_size: telegramDownloadLimitBytes } });
+    assert.deepEqual(downloadedFiles, [ 'audio' ]);
+    assert.deepEqual(telegramMethods, [ 'sendAudio' ]);
   });
 
   it('keeps the cover draft when a replacement photo is too large', async () => {
