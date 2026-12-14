@@ -28,7 +28,7 @@
                     <mat-label>Data da meditação</mat-label>
                     <input matInput #date type="date" [value]="tomorrow" required (input)="resetLookup()">
                 </mat-form-field>
-                <button matButton="filled" type="submit" [disabled]="loading() || api.expired() || jobs.submitting()">
+                <button matButton="filled" type="submit" [disabled]="loading() || api.expired()">
                     Procurar meditação
                 </button>
             </form>
@@ -39,7 +39,7 @@
                         <p>{{ displayDate(record.date) }} · {{ record.author }}</p>
                     </mat-card-content>
                     <mat-card-actions>
-                        <button matButton="outlined" type="button" [disabled]="jobs.submitting() || api.expired()"
+                        <button matButton="outlined" type="button" [disabled]="jobs.submitting('meditations/audio') || api.expired()"
                                 (click)="submit('meditations/audio', {date: record.date})">Obter áudio
                         </button>
                     </mat-card-actions>
@@ -48,7 +48,7 @@
                     <label class="file-field">Nova imagem
                         <input #photo type="file" accept="image/jpeg,image/png" required (change)="validate(photo)">
                     </label>
-                    <button matButton="outlined" type="submit" [disabled]="jobs.submitting() || api.expired()">Rever
+                    <button matButton="outlined" type="submit" [disabled]="jobs.submitting('meditations/image') || api.expired()">Rever
                         alteração
                     </button>
                 </form>
@@ -91,7 +91,7 @@
                 <label class="file-field">Áudio da meditação
                     <input #audio type="file" name="audio" required accept="audio/*" (change)="validate(audio)">
                 </label>
-                <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">Rever
+                <button matButton="filled" type="submit" [disabled]="jobs.submitting('meditations/create') || api.expired()">Rever
                     meditação
                 </button>
             </form>
@@ -102,7 +102,7 @@
             <label class="file-field">Áudio em MP3
                 <input #mp3 type="file" required accept=".mp3,audio/mpeg" (change)="validate(mp3)">
             </label>
-            <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">Sugerir etiquetas
+            <button matButton="filled" type="submit" [disabled]="jobs.submitting('meditations/suggest') || api.expired()">Sugerir etiquetas
             </button>
         </form>
     }
@@ -123,14 +123,19 @@
             <p>{{ draft.file.name }}</p>
         </mat-card-content>
         <mat-card-actions class="actions">
-            <button matButton="filled" type="button" [disabled]="jobs.submitting() || api.expired()"
+            <button matButton="filled" type="button" [disabled]="jobs.submitting(draft.kind) || api.expired()"
                     (click)="submit(draft.kind, draft.body)">
                 {{ draft.kind === "meditations/create" ? "Confirmar publicação no site" : "Confirmar substituição" }}
             </button>
-            <button matButton type="button" [disabled]="jobs.submitting()" (click)="dismissReview()">Voltar à edição
+            <button matButton type="button" [disabled]="jobs.submitting(draft.kind)" (click)="dismissReview()">Voltar à edição
             </button>
         </mat-card-actions>
     </mat-card>
+}
+@if ((operation() === 'find' && (jobs.submitting('meditations/audio') || jobs.submitting('meditations/image'))) ||
+(operation() === 'create' && (jobs.submitting('cover') || jobs.submitting('meditations/create'))) ||
+(operation() === 'suggest' && jobs.submitting('meditations/suggest'))) {
+    <app-task-progress label="A enviar pedido" />
 }
 <p role="alert" class="error">{{ error() }}</p>
 @if (error() && !loading() && (operation() === "upcoming" || (operation() === "create" && !choices()))) {

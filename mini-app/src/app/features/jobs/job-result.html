@@ -6,9 +6,11 @@
                 <h3>{{ name() }}</h3>
                 <time [attr.datetime]="job.createdAt | date:'yyyy-MM-ddTHH:mm:ssZ'">{{ job.createdAt | date:'dd/MM HH:mm' }}</time>
             </div>
-            <p role="status">{{ states[job.state] }}</p>
             @if (job.state === "running") {
-                <mat-progress-bar mode="indeterminate" [attr.aria-label]="states.running" />
+                <app-task-progress [label]="states.running + ': ' + name()" [cancellable]="job.cancellable"
+                                   [disabled]="busy() || expired()" (cancelTask)="perform('cancel')" />
+            } @else {
+                <p role="status">{{ states[job.state] }}</p>
             }
             @if (job.error) {
                 <p class="error">{{ job.error }}</p>
@@ -22,7 +24,11 @@
                 }</ul>
             }
             @if (job.delivery; as delivery) {
-                <p class="hint" role="status">{{ deliveries[delivery] }}</p>
+                @if (delivery === "pending") {
+                    <app-task-progress [label]="deliveries.pending" />
+                } @else {
+                    <p class="hint" role="status">{{ deliveries[delivery] }}</p>
+                }
                 @if (delivery === "chat-unavailable") {
                     <button matButton="outlined" type="button" [disabled]="busy() || expired()"
                             (click)="perform('retry-delivery')">
@@ -43,19 +49,19 @@
                 } @else {
                     <button matButton="outlined"
                             type="button"
+                            aria-label="Abrir resultado"
                             [disabled]="busy() || expired()"
                             (click)="perform('open')">
-                        {{ busy() ? "A aguardar…" : "Abrir resultado" }}
+                        @if (activeAction() === "open") {
+                            <app-task-progress label="A abrir resultado" [size]="18" />
+                        } @else {
+                            Abrir resultado
+                        }
                     </button>
                 }
             }
-            @if (job.cancellable && job.state === "running") {
-                <button matButton="outlined" type="button" [disabled]="busy() || expired()" (click)="perform('cancel')">
-                    Cancelar tarefa
-                </button>
-            }
             @if (channel(); as destination) {
-                @if (job.kind === "audio/preview" && job.state === "ready" && !publication()) {
+                @if (job.kind === "audio/preview" && job.state === "ready" && !publication() && !jobs.submitting("publish", job.id)) {
                     @if (confirm()) {
                         <div class="publish-review card-stack">
                             <p>Publicar este áudio e a legenda apresentada no canal <strong>{{ destination }}</strong>?

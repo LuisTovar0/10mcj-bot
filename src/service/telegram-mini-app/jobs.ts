@@ -80,8 +80,10 @@ export class MiniAppJobs {
     if (existing) return existing;
     const live = [...this.entries.values()].filter(e => this.live(e));
     const running = live.filter(e => e.view.state === 'running' || e.view.delivery === 'pending');
-    if (running.length >= 6 || running.filter(e => e.owner === owner).length >= 2)
-      throw new MiniAppError(429, 'Há tarefas a decorrer. Tenta novamente quando terminarem.');
+    if (running.filter(e => e.owner === owner).length >= 2)
+      throw new MiniAppError(429, 'Já tens duas tarefas em curso em Resultados. Tenta novamente quando uma terminar.');
+    if (running.length >= 6)
+      throw new MiniAppError(429, 'O servidor está ocupado com outras tarefas. Tenta novamente daqui a pouco.');
     // Reserve room for the largest possible result before spending a generation slot.
     const bytes = kind === 'audio/preview' ? audioBytes : kind === 'cover' ? 10_000_000 :
         kind === 'video' || kind === 'meditations/audio' ? 50 * 1024 * 1024 : 0;
@@ -106,6 +108,7 @@ export class MiniAppJobs {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const { deliver, ...output } = await work(dir, controller.signal);
       entry.bytes = output.file ? (await stat(output.file.path)).size : 0;
+      controller.signal.throwIfAborted();
       entry.output = output;
       view.state = 'ready';
       view.cancellable = false;

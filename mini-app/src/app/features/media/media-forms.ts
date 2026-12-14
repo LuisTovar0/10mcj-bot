@@ -1,18 +1,21 @@
-import { Component, DestroyRef, inject, signal } from "@angular/core";
+import { Component, computed, DestroyRef, ElementRef, inject, input, signal, viewChild } from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
+import { MatProgressBarModule } from "@angular/material/progress-bar";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
-import { MatProgressBarModule } from "@angular/material/progress-bar";
+import { MatSnackBar } from "@angular/material/snack-bar";
 import type { MiniAppCoverDefaults } from "@mini-app/contracts";
+import { photoUploadHint, uploadLimitMb, videoAudioLimitMinutes } from "@mini-app/contracts";
 
 import { selectedFile } from "../../core/form-files";
 import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
+import { TaskProgress } from "../../shared/task-progress";
 
 @Component({
   selector: "app-video",
-  imports: [ MatButtonModule ],
+  imports: [ MatButtonModule, TaskProgress ],
   template: `
 
     <form class="form-stack" (submit)="create($event, audio, photo)">
@@ -20,10 +23,16 @@ import { MiniAppJobs } from "../../core/mini-app-jobs";
                                                           (change)="validate(audio)"> </label> <label
         class="file-field">Fotografia <input #photo type="file" accept="image/jpeg,image/png,image/webp" required
                                              (change)="validate(photo)"> </label>
-      <p class="hint">Até 20 MB por ficheiro. Escolhe um áudio com pelo menos 11 segundos.</p>
+      <p class="hint">Até {{ uploadLimitMb }} MB por ficheiro. Escolhe um áudio com pelo menos 11 segundos e menos
+        de {{ videoAudioLimitMinutes }} minutos.</p>
       <p role="alert" class="error">{{ error() }}</p>
-      <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">
-        {{ jobs.submitting() ? "A enviar…" : "Criar vídeo" }}
+      <button matButton="filled" type="submit" aria-label="Criar vídeo"
+              [disabled]="jobs.submitting('video') || api.expired()">
+        @if (jobs.submitting('video')) {
+          <app-task-progress label="A enviar vídeo" [size]="18" />
+        } @else {
+          Criar vídeo
+        }
       </button>
     </form>`,
 })
@@ -32,10 +41,12 @@ export class VideoForm {
   protected readonly api = inject(MiniAppApi);
   protected readonly error = signal("");
   protected readonly validate = selectedFile;
+  protected readonly uploadLimitMb = uploadLimitMb;
+  protected readonly videoAudioLimitMinutes = videoAudioLimitMinutes;
 
   protected async create(event: Event, audio: HTMLInputElement, photo: HTMLInputElement): Promise<void> {
     event.preventDefault();
-    if (this.api.expired() || this.jobs.submitting()) return;
+    if (this.api.expired() || this.jobs.submitting("video")) return;
     const track = selectedFile(audio), picture = selectedFile(photo);
     if (!track || !picture) return;
     const body = new FormData();
@@ -97,7 +108,7 @@ export class CoverForm {
   protected async create(event: Event, form: HTMLFormElement): Promise<void> {
     event.preventDefault();
     const defaults = this.defaults();
-    if (!defaults || this.api.expired() || this.jobs.submitting()) return;
+    if (!defaults || this.api.expired() || this.jobs.submitting("cover")) return;
     this.error.set("");
     const body = new FormData(form);
     if (!this.uploadUrl()) {

@@ -7,12 +7,14 @@ import { MatCardModule } from "@angular/material/card";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import type { MiniAppFormatRequest, MiniAppFormattedText } from "@mini-app/contracts";
+import { uploadLimitMb } from "@mini-app/contracts";
 
 import { selectedFile } from "../../core/form-files";
 import { MiniAppApi, MiniAppApiError } from "../../core/mini-app-api";
 import { MiniAppClipboard } from "../../core/mini-app-clipboard";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { TelegramWebApp } from "../../core/telegram-web-app";
+import { TaskProgress } from "../../shared/task-progress";
 
 type Version = "telegram" | "signal";
 
@@ -27,7 +29,7 @@ function httpUrl(address: string): string | null {
 
 @Component({
   selector: "app-meditation-composer",
-  imports: [ MatButtonModule, MatButtonToggleModule, MatCardModule, MatFormFieldModule, MatInputModule ],
+  imports: [ MatButtonModule, MatButtonToggleModule, MatCardModule, MatFormFieldModule, MatInputModule, TaskProgress ],
   templateUrl: "./meditation-composer.html",
   styleUrl: "./meditation-composer.scss",
 })
@@ -42,13 +44,14 @@ export class MeditationComposer {
   @ViewChild("copySource") private copySource?: ElementRef<HTMLTextAreaElement>;
   readonly audioMode = input(false);
   private readonly jobs = inject(MiniAppJobs);
-  protected readonly submitting = this.jobs.submitting;
+  protected readonly submitting = () => this.jobs.submitting("audio/preview");
   protected readonly paste = signal(false);
   protected readonly url = signal("");
   protected readonly title = signal("");
   protected readonly subtitle = signal("");
   protected readonly file = signal<File | undefined>(undefined);
   protected readonly selectFile = selectedFile;
+  protected readonly uploadLimitMb = uploadLimitMb;
   private draft: MiniAppFormatRequest = { text: "" };
   private previewRevision = 0;
 
@@ -149,7 +152,7 @@ export class MeditationComposer {
 
     this.sharing.set(true);
     const revision = this.previewRevision;
-    this.resultStatus.set("A preparar a partilha…");
+    this.resultStatus.set("");
     try {
       const { id } = await this.api.prepareShare({ ...this.draft, telegram: formatted.telegram });
       if (revision !== this.previewRevision || this.expired()) return;

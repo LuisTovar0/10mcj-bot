@@ -953,6 +953,13 @@ describe("Telegram permissions through Botgram", () => {
       const job = media.createVideo(editorId, files, dir, signal, async () => {});
       try {
         await eventually(() => !!videoOutput);
+        await send(editorId, '/pt_testar');
+        assert.equal(await memory.getCommand(editorId), 'pt_testar');
+        await send(editorId, '/pt_video');
+        assert.match(replies.at(-1)!, /tarefa em curso/);
+        await send(editorId, '/cancel');
+        assert.equal(await memory.wholeConvo(editorId), null);
+        assert.equal(signal.aborted, false);
         for (const msg of ['/pt_video', audio, photo]) await send(adminId, msg);
         assert.match(replies.at(-1)!, /outro vídeo/);
         assert.equal(quotaRepo.count(adminId, 'video'), 0);

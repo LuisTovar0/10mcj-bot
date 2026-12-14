@@ -14,6 +14,8 @@ import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import type { MeditationOperation } from "../../core/mini-app-navigation";
 
+import { TaskProgress } from "../../shared/task-progress";
+
 interface Review {
   kind: "meditations/image" | "meditations/create";
   body: FormData;
@@ -29,7 +31,7 @@ interface Review {
   selector: "app-meditations-site",
   imports: [
     MatButtonModule, MatCardModule, MatCheckboxModule, MatFormFieldModule, MatInputModule, MatListModule,
-    MatProgressBarModule,
+    MatProgressBarModule, TaskProgress,
   ],
   templateUrl: "./meditations-site.html",
 })
@@ -139,7 +141,7 @@ export class MeditationsSite implements OnInit {
   }
 
   protected async submit(kind: MiniAppJobKind, data: object): Promise<void> {
-    if (this.jobs.submitting() || this.api.expired()) return;
+    if (this.jobs.submitting(kind) || this.api.expired()) return;
     this.error.set("");
     try { await this.jobs.submit(kind, data); } catch (error) { this.error.set(messageOf(error)); }
   }

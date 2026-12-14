@@ -4,12 +4,19 @@ import type { MiniAppJob, MiniAppJobKind } from "@mini-app/contracts";
 import { messageOf, MiniAppApi, MiniAppApiError } from "./mini-app-api";
 import { MiniAppNavigation } from "./mini-app-navigation";
 
+interface Submission {
+  key: string;
+  kind: MiniAppJobKind;
+  target?: string;
+  error?: string;
+}
+
 @Injectable({ providedIn: "root" })
 export class MiniAppJobs {
   private readonly api = inject(MiniAppApi);
   private readonly navigation = inject(MiniAppNavigation);
   readonly items = signal<MiniAppJob[]>([]);
-  readonly submitting = signal(false);
+  readonly submissions = signal<Submission[]>([]);
   readonly notice = signal("");
   private readonly retries = new Map<string, string>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -20,27 +27,56 @@ export class MiniAppJobs {
     this.schedule();
   }
 
-  async submit(kind: MiniAppJobKind, body: object): Promise<void> {
-    if (this.submitting()) throw new Error("Aguarda a conclusão do envio.");
+  submitting(kind: MiniAppJobKind, target?: string): boolean {
+    return this.submissions().some(item => item.kind === kind && item.target === target && !item.error);
+  }
+
+  dismiss(key: string): void {
+    this.submissions.update(items => items.filter(item => item.key !== key || !item.error));
+  }
+
+  async submit(kind: MiniAppJobKind, body: object, options?: {
+    stayOnPage?: boolean; target?: string
+  }): Promise<MiniAppJob> {
+    const target = options?.target;
+    if (this.submitting(kind, target)) throw new Error("Aguarda a conclusão do envio.");
+    const visit = this.navigation.visit;
     const fields = body instanceof FormData ? Array.from(body, ([ key, value ]) => [
       key, typeof value === "string" ? value : [ value.name, value.size, value.lastModified, value.type ],
     ]) : body;
     const identity = JSON.stringify([ kind, fields ]);
     const key = this.retries.get(identity) ?? crypto.randomUUID();
     this.retries.set(identity, key);
-    this.submitting.set(true);
+    this.submissions.update(items => [ {
+      key, kind, target,
+    }, ...items.filter(item => item.kind !== kind || item.target !== target) ]);
+    let failure: string | undefined;
     try {
       const item = await this.api.post<MiniAppJob>(kind, body, key);
       this.update(item);
       this.retries.delete(identity);
       this.notice.set("");
-      this.navigation.open("resultados");
+      if (!options?.stayOnPage && visit === this.navigation.visit) this.navigation.open("resultados");
+      return item;
     } catch (error) {
       if (error instanceof MiniAppApiError && error.status > 0 && error.status < 500) this.retries.delete(identity);
+      if (visit !== this.navigation.visit) failure = messageOf(error);
       throw error;
     } finally {
-      this.submitting.set(false);
+      this.submissions.update(items => failure
+          ? items.map(item => item.key === key ? { ...item, error: failure } : item)
+          : items.filter(item => item.key !== key));
       this.schedule();
+    }
+  }
+
+  async track(id: string): Promise<void> {
+    try {
+      const item = await this.api.get<MiniAppJob>("jobs/" + encodeURIComponent(id));
+      if (!this.items().some(job => job.id === id)) this.update(item);
+      this.schedule();
+    } catch {
+      // The persisted draft may refer to a temporary result that has already expired.
     }
   }
 
@@ -78,8 +114,9 @@ export class MiniAppJobs {
     await Promise.all(this.items().filter(j => j.state === "running" || j.delivery === "pending").map(async job => {
       try {
         const item = await this.api.get<MiniAppJob>("jobs/" + encodeURIComponent(job.id));
-        this.update(item);
+        if (this.items().includes(job)) this.update(item);
       } catch (error) {
+        if (!this.items().includes(job)) return;
         if (error instanceof MiniAppApiError && [ 403, 404, 410 ].includes(error.status)) {
           this.items.update(items => items.filter(item => item.id !== job.id));
           this.notice.set("Este resultado já não está disponível.");

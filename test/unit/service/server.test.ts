@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { chromium } from "playwright";
 import { Container } from "typedi";
 import type ImageDto from "../../../src/dto/image.dto";
+import { uploadLimitBytes, uploadTooLarge } from "../../../src/service/media-limits";
 import { TelegramChatUnavailable } from "../../../src/service/telegram-bot/telegram-rejection";
 import { launchData, miniAppFixture } from "../../support/mini-app";
 
@@ -241,6 +242,20 @@ describe("[Unit] HTTP server", () => {
       await memberPage.close();
 
       const launch = signedLaunch();
+      const uploadPage = await openMiniApp(launch, "?view=video");
+      await uploadPage.getByRole('heading', { name: 'Criar vídeo', exact: true }).waitFor();
+      const videoAudio = uploadPage.getByLabel('Áudio da meditação');
+      const validationMessage = await videoAudio.evaluate((element, size) => {
+        const input = element as HTMLInputElement;
+        const files = new DataTransfer();
+        files.items.add(new File([new Uint8Array(size)], 'grande.mp3', { type: 'audio/mpeg' }));
+        input.files = files.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return input.validationMessage;
+      }, uploadLimitBytes + 1);
+      assert.equal(validationMessage, uploadTooLarge);
+      await uploadPage.close();
+
       const page = await openMiniApp(launch);
       const { execFileSync } = await import('node:child_process');
       const audioFile = {
@@ -344,7 +359,8 @@ describe("[Unit] HTTP server", () => {
       const photo = page.getByLabel('Fotografia');
       await photo.setInputFiles('files/rapaz.jpg');
       await page.route('**/mini-app/api/video', async route => {
-        await back.and(page.locator(':disabled')).waitFor({ state: 'visible' });
+        await button('Criar vídeo').and(page.locator(':disabled')).waitFor();
+        assert.ok(await back.isEnabled());
         await route.fulfill({ status: 422, json: { error: 'Não foi possível criar o vídeo.' } });
       }, { times: 1 });
       await button('Criar vídeo').click();
@@ -354,7 +370,26 @@ describe("[Unit] HTTP server", () => {
       assert.match(await photo.inputValue(), /rapaz\.jpg$/);
       assert.match(await page.getByLabel('Áudio da meditação').inputValue(), /meditacao\.mp3$/);
       assert.equal(page.url(), appUrl + launch);
+      const releaseVideo = Promise.withResolvers<void>();
+      await page.route('**/mini-app/api/video', async route => {
+        await releaseVideo.promise;
+        await route.continue();
+      }, { times: 1 });
       await button('Criar vídeo').click();
+      await page.getByRole('progressbar', { name: 'A enviar vídeo' }).waitFor();
+      await back.click();
+      await button('Meditações do site').click();
+      await page.getByRole('menuitem', { name: 'Sugerir etiquetas' }).click();
+      await page.getByLabel('Áudio em MP3').setInputFiles(audioFile);
+      await button('Sugerir etiquetas').click();
+      await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
+      await page.getByRole('progressbar', { name: 'A enviar · Vídeo' }).waitFor();
+      await switchTool('Criar vídeo');
+      assert.ok(await button('Criar vídeo').isDisabled());
+      releaseVideo.resolve();
+      await button('Criar vídeo').and(page.locator(':enabled')).waitFor();
+      assert.ok(await heading('Criar vídeo').isVisible(), 'A late response must not redirect a new visit to the same tool');
+      await switchTool('Resultados');
       await openResult('Vídeo', 'video');
       const video = result('Vídeo');
       const retryVideo = video.getByRole('button', { name: 'Tentar envio novamente' });
@@ -410,12 +445,42 @@ describe("[Unit] HTTP server", () => {
       await button('Confirmar publicação no site').click();
       await result('Publicação no site').getByText('Concluído', { exact: true }).waitFor();
       assert.ok(fixture.writes.includes('create'));
+      assert.equal(await page.locator("html").getAttribute("data-closed"), null);
 
+      const releaseFailure = Promise.withResolvers<void>();
+      await page.route('**/mini-app/api/meditations/suggest', async route => {
+        await releaseFailure.promise;
+        await route.fulfill({ status: 429, json: { error: 'Já está a decorrer uma transcrição.' } });
+      }, { times: 1 });
       await openMeditationAction('Sugerir etiquetas');
       await page.getByLabel('Áudio em MP3').setInputFiles(audioFile);
       await button('Sugerir etiquetas').click();
-      await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
-      assert.equal(await page.locator("html").getAttribute("data-closed"), null);
+      await page.getByRole('progressbar', { name: 'A enviar pedido' }).waitFor();
+      await switchTool('Resultados');
+      releaseFailure.resolve();
+      const failure = page.getByRole('alert').filter({ hasText: 'Já está a decorrer uma transcrição.' });
+      await failure.waitFor();
+      await button('Fechar aviso').click();
+      await failure.waitFor({ state: 'detached' });
+
+      const suggest = fixture.services.site.suggest;
+      fixture.services.site.suggest = async (_, signal) => {
+        signal.throwIfAborted();
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      };
+      try {
+        await openMeditationAction('Sugerir etiquetas');
+        await page.getByLabel('Áudio em MP3').setInputFiles(audioFile);
+        await button('Sugerir etiquetas').click();
+        const progress = page.getByRole('progressbar', { name: 'Em curso: Sugestões de etiquetas' });
+        await progress.waitFor();
+        const cancel = button('Cancelar tarefa');
+        assert.equal((await cancel.innerText()).trim(), '');
+        await cancel.click();
+        await result('Sugestões de etiquetas').getByText('Cancelado', { exact: true }).waitFor();
+      } finally {
+        fixture.services.site.suggest = suggest;
+      }
 
       await page.reload();
       await menu.waitFor();

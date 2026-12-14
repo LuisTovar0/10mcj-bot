@@ -49,15 +49,26 @@
             <button [matButton]="showShare ? 'outlined' : 'filled'" type="button" (click)="copy(result)">
                 {{ isTelegram ? "Copiar Markdown" : "Copiar texto" }}
             </button>
+            @if (sharing()) {
+                <app-task-progress label="A preparar a partilha" />
+            }
         </div>
         @if (audioMode()) {
             <form class="form-stack" (submit)="prepareAudio($event, result)">
                 <label class="file-field">Áudio da meditação
                     <input type="file" #audio accept="audio/*" required (change)="file.set(selectFile(audio))">
                 </label>
-                <p class="hint">Até 20 MB. Guarda a pré-visualização para ouvir o áudio com esta legenda.</p>
-                <button matButton="filled" type="submit" [disabled]="submitting() || expired()">
-                    {{ submitting() ? "A enviar…" : "Preparar pré-visualização do áudio" }}
+                <p class="hint">Até {{ uploadLimitMb }} MB. Guarda a pré-visualização para ouvir o áudio com esta
+                    legenda.</p>
+                <button matButton="filled"
+                        type="submit"
+                        aria-label="Preparar pré-visualização do áudio"
+                        [disabled]="submitting() || expired()">
+                    @if (submitting()) {
+                        <app-task-progress label="A enviar áudio" [size]="18" />
+                    } @else {
+                        Preparar pré-visualização do áudio
+                    }
                 </button>
             </form>
         }
@@ -106,8 +117,12 @@
             </mat-form-field>
         }
         <p id="format-error" role="alert" class="error feedback">{{ formatError() }}</p>
-        <button matButton="filled" type="submit" [disabled]="expired() || formatting()">
-            {{ formatting() ? "A preparar…" : "Preparar textos" }}
+        <button matButton="filled" type="submit" aria-label="Preparar textos" [disabled]="expired() || formatting()">
+            @if (formatting()) {
+                <app-task-progress label="A preparar textos" [size]="18" />
+            } @else {
+                Preparar textos
+            }
         </button>
     </form>
 }

@@ -33,14 +33,22 @@ describe('[Unit] Mini App workflow API', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  function request(path: string, data?: object, options: { id?: number; auth?: string; key?: string; method?: string } = {}) {
-    const headers = new Headers({ authorization: options.auth ?? 'tma ' + launchData(options.id),
-      'idempotency-key': options.key ?? randomUUID() });
+  function request(path: string, data?: object, options: {
+    id?: number; auth?: string; key?: string; method?: string
+  } = {}) {
+    const headers = new Headers({
+      authorization: options.auth ?? 'tma ' + launchData(options.id),
+      'idempotency-key': options.key ?? randomUUID(),
+    });
     let body;
     if (data instanceof FormData) body = data;
-    else if (data) { headers.set('content-type', 'application/json'); body = JSON.stringify(data); }
+    else if (data) {
+      headers.set('content-type', 'application/json');
+      body = JSON.stringify(data);
+    }
     return fetch(new URL('/mini-app/api/' + path, server.url), { method: options.method ?? 'POST', headers, body });
   }
+
   async function job(id: string) {
     for (let i = 0; i < 200; i++) {
       const current: MiniAppJob = await (await request('jobs/' + id, undefined, { method: 'GET' })).json();
@@ -53,8 +61,10 @@ describe('[Unit] Mini App workflow API', () => {
   it('uses the verified account and returns feature capabilities independently of bot command registration', async () => {
     const session = await request('session');
     assert.match(session.headers.get('cache-control')!, /no-store/);
-    assert.deepEqual((await session.json()).capabilities, { previewAudio: true, publishChannel: true,
-      meditations: true, suggestTags: true, createCover: true, createVideo: true });
+    assert.deepEqual((await session.json()).capabilities, {
+      previewAudio: true, publishChannel: true,
+      meditations: true, suggestTags: true, createCover: true, createVideo: true,
+    });
     const outside = await request('session', { user_id: testEditor }, { id: 17 });
     assert.equal((await outside.json()).capabilities.createVideo, false);
     assert.equal((await request('action', { id: 'pt_testar' })).status, 404);
@@ -73,8 +83,8 @@ describe('[Unit] Mini App workflow API', () => {
 
     const bytes = new Uint8Array(uploadLimitBytes + 1);
     const body = new FormData();
-    body.set('audio', new Blob([bytes]), 'audio.mp3');
-    body.set('photo', new Blob(['photo']), 'photo.jpg');
+    body.set('audio', new Blob([ bytes ]), 'audio.mp3');
+    body.set('photo', new Blob([ 'photo' ]), 'photo.jpg');
     const oversized = await request('video', body);
     assert.equal(oversized.status, 413);
     assert.deepEqual(await oversized.json(), { error: uploadTooLarge });
@@ -85,7 +95,7 @@ describe('[Unit] Mini App workflow API', () => {
     assert.deepEqual(await empty.json(), { error: emptyFile });
     assert.deepEqual(fixture.services.jobs.list(testEditor), []);
 
-    const accepted = new Blob([bytes.subarray(0, uploadLimitBytes)]);
+    const accepted = new Blob([ bytes.subarray(0, uploadLimitBytes) ]);
     body.set('audio', accepted, 'audio.mp3');
     body.set('photo', accepted, 'photo.jpg');
     const response = await request('video', body);
@@ -103,7 +113,7 @@ describe('[Unit] Mini App workflow API', () => {
 
   it('chooses the cover template from the trimmed tag even when a client sends a previous template', async () => {
     const defaults = await (await request('cover/defaults', undefined, { method: 'GET' })).json();
-    for (const tag of [undefined, '   ', '  Advento  ']) {
+    for (const tag of [ undefined, '   ', '  Advento  ' ]) {
       const body = new FormData();
       body.set('title', testRecord.title);
       body.set('date', testRecord.date);
@@ -115,8 +125,8 @@ describe('[Unit] Mini App workflow API', () => {
       const { id } = await (await request('cover', body)).json();
       assert.equal((await job(id)).state, 'ready');
     }
-    assert.deepEqual(fixture.covers.map(({ style, specialTag }) => [style.template, specialTag]), [
-      ['regular', null], ['regular', null], ['special', 'Advento'],
+    assert.deepEqual(fixture.covers.map(({ style, specialTag }) => [ style.template, specialTag ]), [
+      [ 'regular', null ], [ 'regular', null ], [ 'special', 'Advento' ],
     ]);
   });
 
@@ -144,14 +154,17 @@ describe('[Unit] Mini App workflow API', () => {
 
   it('rejects invalid launch data before looking up access and enforces admission on every known route', async () => {
     let calls = 0;
-    fixture.services.lists.admission = async () => { calls++; return 'blocked'; };
+    fixture.services.lists.admission = async () => {
+      calls++;
+      return 'blocked';
+    };
     const auth = 'tma ' + launchData();
-    for (const invalid of ['', auth.replace('editor', 'other'), auth + '&query_id=two',
-      'tma ' + launchData(testEditor, 3601), 'tma ' + launchData(testEditor, -120), 'tma ' + launchData(-1)]) {
+    for (const invalid of [ '', auth.replace('editor', 'other'), auth + '&query_id=two',
+      'tma ' + launchData(testEditor, 3601), 'tma ' + launchData(testEditor, -120), 'tma ' + launchData(-1) ]) {
       assert.equal((await request('session', {}, { auth: invalid })).status, 401);
     }
     assert.equal(calls, 0);
-    for (const path of ['session', 'share', 'format', 'audio/preview', 'video', 'cover', 'publish', 'meditations/audio'])
+    for (const path of [ 'session', 'share', 'format', 'audio/preview', 'video', 'cover', 'publish', 'meditations/audio' ])
       assert.equal((await request(path)).status, 403);
     assert.equal((await request('jobs/missing/result', undefined, { method: 'GET' })).status, 403);
   });
@@ -183,7 +196,9 @@ describe('[Unit] Mini App workflow API', () => {
     const formatted = await (await request('format', fields)).json();
     assert.deepEqual(await (await request('format', { text: paste })).json(), formatted);
     assert.equal((await request('share', { ...fields, telegram: 'obsolete preview' })).status, 409);
-    assert.deepEqual(await (await request('share', { ...fields, telegram: formatted.telegram, user_id: 17 })).json(), { id: 'prepared-message' });
+    assert.deepEqual(await (await request('share', {
+      ...fields, telegram: formatted.telegram, user_id: 17,
+    })).json(), { id: 'prepared-message' });
     assert.equal(fixture.sends[0].form.get('user_id'), String(testEditor));
     const message = JSON.parse(String(fixture.sends[0].form.get('result'))).input_message_content;
     assert.equal(message.message_text, formatted.telegram);
@@ -198,10 +213,10 @@ describe('[Unit] Mini App workflow API', () => {
     let retrievals = 0;
     fixture.services.site.audio = async () => {
       retrievals++;
-      return { title: 'Meditação', audio: new Blob(['mp3']) };
+      return { title: 'Meditação', audio: new Blob([ 'mp3' ]) };
     };
     const key = randomUUID();
-    const [a, b] = await Promise.all([1, 2].map(() => request('meditations/audio', { date: testRecord.date }, { key })));
+    const [ a, b ] = await Promise.all([ 1, 2 ].map(() => request('meditations/audio', { date: testRecord.date }, { key })));
     const { id } = await a.json();
     assert.equal((await b.json()).id, id);
     const done = await job(id);
@@ -219,7 +234,7 @@ describe('[Unit] Mini App workflow API', () => {
   it('checks authorization again before sending an audio result', async () => {
     fixture.services.site.audio = async () => {
       fixture.services.lists.canEditUser = async () => false;
-      return { title: 'private', audio: new Blob(['mp3']) };
+      return { title: 'private', audio: new Blob([ 'mp3' ]) };
     };
     const { id } = await (await request('meditations/audio', { date: testRecord.date })).json();
     const entry = fixture.services.jobs.find(testEditor, id);
@@ -240,8 +255,8 @@ describe('[Unit] Mini App workflow API', () => {
       await send(...args);
     };
     const form = new FormData();
-    form.set('audio', new Blob(['audio']), 'meditacao.mp3');
-    form.set('photo', new Blob(['photo']), 'foto.jpg');
+    form.set('audio', new Blob([ 'audio' ]), 'meditacao.mp3');
+    form.set('photo', new Blob([ 'photo' ]), 'foto.jpg');
     const { id } = await (await request('video', form)).json();
     const ready = await job(id);
     assert.equal(ready.state, 'ready');
@@ -258,7 +273,7 @@ describe('[Unit] Mini App workflow API', () => {
     assert.equal((await request(retry)).status, 403);
     fixture.services.lists.canEditUser = canEdit;
     try {
-      const retries = await Promise.all([request(retry), request(retry)]);
+      const retries = await Promise.all([ request(retry), request(retry) ]);
       for (const response of retries) assert.equal((await response.json()).delivery, 'pending');
     } finally {
       resume();
@@ -281,8 +296,8 @@ describe('[Unit] Mini App workflow API', () => {
       throw new Error('Telegram sendVideo request failed.');
     };
     const form = new FormData();
-    form.set('audio', new Blob(['audio']), 'meditacao.mp3');
-    form.set('photo', new Blob(['photo']), 'foto.jpg');
+    form.set('audio', new Blob([ 'audio' ]), 'meditacao.mp3');
+    form.set('photo', new Blob([ 'photo' ]), 'foto.jpg');
     const { id } = await (await request('video', form)).json();
     assert.equal((await job(id)).delivery, 'uncertain');
     assert.equal((await request('jobs/' + id + '/retry-delivery')).status, 409);
@@ -291,10 +306,13 @@ describe('[Unit] Mini App workflow API', () => {
 
   it('reports an uncertain external write without dispatching a repeated confirmation', async () => {
     let calls = 0;
-    fixture.services.site.replaceImage = async () => { calls++; throw new MeditationError('uncertain'); };
+    fixture.services.site.replaceImage = async () => {
+      calls++;
+      throw new MeditationError('uncertain');
+    };
     const data = new FormData();
     data.set('record', JSON.stringify(testRecord));
-    data.set('photo', new Blob(['photo']), 'photo.jpg');
+    data.set('photo', new Blob([ 'photo' ]), 'photo.jpg');
     const key = randomUUID();
     const { id } = await (await request('meditations/image', data, { key })).json();
     assert.equal((await job(id)).state, 'uncertain');
@@ -309,6 +327,29 @@ describe('[Unit] Mini App workflow API', () => {
     assert.deepEqual(fixture.services.jobs.list(testEditor), []);
   });
 
+  it('admits two independent jobs per owner and six overall, and releases only the cancelled slot', async () => {
+    const jobs = fixture.services.jobs;
+    const start = (owner: number, kind: 'cover' | 'meditations/suggest') =>
+        jobs.start(owner, kind, randomUUID(), async (_, signal) => {
+          signal.throwIfAborted();
+          return new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+        });
+    const first = start(testEditor, 'cover');
+    const other = start(testEditor, 'meditations/suggest');
+    assert.throws(() => start(testEditor, 'cover'), { status: 429 });
+    for (const owner of [ 11, 12, 13, 14 ]) start(owner, 'cover');
+    assert.throws(() => start(15, 'cover'), { status: 429 });
+    assert.throws(() => jobs.cancel(11, first.id), { status: 404 });
+    jobs.cancel(testEditor, first.id);
+    assert.equal((await job(first.id)).state, 'cancelled');
+    assert.equal(other.state, 'running');
+    assert.equal(start(15, 'cover').state, 'running');
+    for (const owner of [ testEditor, 11, 12, 13, 14, 15 ]) {
+      for (const item of jobs.list(owner)) jobs.cancel(owner, item.id);
+    }
+    await job(other.id);
+  });
+
   it('cancels the owner’s job and expires temporary files after an hour', async () => {
     let now = Date.now();
     fixture.services.jobs = new MiniAppJobs(root, () => now);
@@ -317,7 +358,7 @@ describe('[Unit] Mini App workflow API', () => {
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     };
     const form = new FormData();
-    form.set('audio', new Blob(['audio']), 'meditation.mp3');
+    form.set('audio', new Blob([ 'audio' ]), 'meditation.mp3');
     const { id } = await (await request('meditations/suggest', form)).json();
     await request('jobs/' + id + '/cancel');
     assert.equal((await job(id)).state, 'cancelled');

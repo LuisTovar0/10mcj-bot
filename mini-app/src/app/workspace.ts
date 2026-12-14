@@ -3,7 +3,6 @@ import { afterRenderEffect, Component, computed, inject, viewChild } from "@angu
 import { MatButtonModule } from "@angular/material/button";
 import { MatMenuModule } from "@angular/material/menu";
 
-import { MiniAppJobs } from "./core/mini-app-jobs";
 import type { MeditationOperation, MiniAppView } from "./core/mini-app-navigation";
 import { MiniAppNavigation } from "./core/mini-app-navigation";
 import { MiniAppSession } from "./core/mini-app-session";
@@ -22,9 +21,12 @@ type MainMenuOption =
   imports: [ MatButtonModule, MatMenuModule, MeditationComposer, CoverForm, VideoForm, MeditationsSite, Results ],
   template: `
     @if (selected()) {
-      <button matButton class="tool-back" type="button" [disabled]="jobs.submitting()"
-              (click)="navigation.open('menu')">Voltar ao menu
-      </button>
+      <div class="actions">
+        <button matButton class="tool-back" type="button" (click)="navigation.open('menu')">Voltar ao menu</button>
+        @if (navigation.target) {
+          <button matButton type="button" (click)="navigation.returnToLookup()">Voltar às meditações</button>
+        }
+      </div>
     }
     <h1 id="tool-heading" tabindex="-1" #viewHeading>{{ selected()?.label ?? "Ferramentas" }}</h1>
     @switch (selected()?.id) {
@@ -86,7 +88,6 @@ export class Workspace {
   private readonly viewHeading = viewChild.required<ElementRef<HTMLHeadingElement>>("viewHeading");
   private renderedView: MiniAppView = "menu";
   protected readonly navigation = inject(MiniAppNavigation);
-  protected readonly jobs = inject(MiniAppJobs);
   protected readonly sessionData = computed(() => {
     const state = this.session.state();
     return state.kind === "ready" ? state.data : undefined;
@@ -121,6 +122,16 @@ export class Workspace {
       this.selectedMeditation() ?? this.options().find(option => option.id === this.navigation.view()));
 
   constructor() {
+    const requested = new URLSearchParams(location.search).get("view");
+    const view = requested === "publicar" ? "publisher" : requested;
+    for (const option of this.options()) {
+      const target = option.id === "site" ? option.actions.find(action => action.id === view)?.id :
+          option.id === view ? option.id : undefined;
+      if (target) {
+        this.navigation.open(target);
+        break;
+      }
+    }
     afterRenderEffect({
       write: () => {
         const view = this.navigation.view();

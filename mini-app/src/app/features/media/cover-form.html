@@ -53,8 +53,8 @@
             <input #photo name="background" type="file" accept="image/jpeg,image/png" (change)="showPhoto(photo)">
         </label>
         <p role="alert" class="error">{{ error() }}</p>
-        <button matButton="filled" type="submit" [disabled]="jobs.submitting() || api.expired()">
-            {{ jobs.submitting() ? "A enviar…" : "Criar capa" }}
+        <button matButton="filled" type="submit" [disabled]="jobs.submitting('cover') || api.expired()">
+            {{ jobs.submitting('cover') ? "A enviar…" : "Criar capa" }}
         </button>
     </form>
 } @else if (loading()) {
