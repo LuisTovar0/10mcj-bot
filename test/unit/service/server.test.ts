@@ -300,9 +300,13 @@ describe("[Unit] HTTP server", () => {
       await page.getByText("Meditação partilhada.").waitFor();
       const share = fixture.sends.find(s => s.method === 'savePreparedInlineMessage');
       assert.match(String(share?.form.get('result')), /\*Bom dia\*/);
+      const snackBar = page.locator("mat-snack-bar-container");
+      await button("Copiar Markdown").click();
+      await snackBar.getByText("Texto para Telegram copiado.", { exact: true }).waitFor();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\*Bom dia\*/);
       await page.getByText("Signal", { exact: true }).click();
       await page.getByRole("button", { name: "Copiar texto" }).click();
-      await page.getByText("Texto para Signal copiado.").waitFor();
+      await snackBar.getByText("Texto para Signal copiado.", { exact: true }).waitFor();
       assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Bom dia\n\nDescrição/);
       await switchTool('Preparar textos');
       assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), '');

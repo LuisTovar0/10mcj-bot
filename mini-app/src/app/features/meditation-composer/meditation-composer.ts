@@ -10,6 +10,7 @@ import type { MiniAppFormatRequest, MiniAppFormattedText } from "@mini-app/contr
 
 import { selectedFile } from "../../core/form-files";
 import { MiniAppApi, MiniAppApiError } from "../../core/mini-app-api";
+import { MiniAppClipboard } from "../../core/mini-app-clipboard";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { TelegramWebApp } from "../../core/telegram-web-app";
 
@@ -32,6 +33,7 @@ function httpUrl(address: string): string | null {
 })
 export class MeditationComposer {
   private readonly api = inject(MiniAppApi);
+  private readonly clipboard = inject(MiniAppClipboard);
   private readonly telegram = inject(TelegramWebApp);
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
@@ -169,20 +171,17 @@ export class MeditationComposer {
     const revision = this.previewRevision;
     const version = this.version();
     const text = formatted[version];
-    try {
-      await navigator.clipboard.writeText(text);
-      if (revision !== this.previewRevision) return;
-      this.manualCopy.set(null);
-      this.resultStatus.set(version === "telegram" ? "Texto para Telegram copiado." : "Texto para Signal copiado.");
-    } catch {
-      if (revision !== this.previewRevision) return;
-      this.manualCopy.set(text);
+    this.resultStatus.set("");
+    const copied = await this.clipboard.copy(text,
+        version === "telegram" ? "Texto para Telegram copiado." : "Texto para Signal copiado.");
+    if (revision !== this.previewRevision) return;
+    this.manualCopy.set(copied ? null : text);
+    if (!copied) {
       afterNextRender(() => {
         const field = this.copySource?.nativeElement;
         field?.focus();
         field?.select();
       }, { injector: this.injector });
-      this.resultStatus.set("Texto selecionado. Usa a opção Copiar do dispositivo.");
     }
   }
 }
