@@ -2,7 +2,8 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cleanAudio, selectedTags } from '../../../src/service/meditations/media';
+import { join } from 'node:path';
+import { cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedTags } from '../../../src/service/meditations/media';
 import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
 import { formValues, Session } from '../../../src/service/meditations/session';
 import { detailAudio } from '../../../src/service/meditations/site';
@@ -79,7 +80,45 @@ describe('Portuguese meditation tools', () => {
     const probe = JSON.parse(execFileSync('ffprobe', [ '-v', 'error', '-show_streams', '-show_format', '-of', 'json', 'pipe:0' ],
         { input: data }).toString());
     assert.deepEqual(probe.streams.map((s: { codec_name: string }) => s.codec_name), [ 'mp3' ]);
+    assert.equal(probe.streams[0].bit_rate, '96000');
     assert.equal(probe.format.tags, undefined);
     assert.ok(!data.includes('private-fixture'));
+  });
+
+  const uploadedAudioFormats = [
+    { extension: 'mp3', options: ['-c:a', 'libmp3lame', '-b:a', '192k'] },
+    { extension: 'ogg', options: ['-c:a', 'libvorbis'] },
+    { extension: 'opus', options: ['-c:a', 'libopus'] },
+    { extension: 'mp4', options: ['-f', 'lavfi', '-i', 'color=size=32x32', '-c:v', 'mpeg4', '-c:a', 'aac'] },
+    { extension: 'm4a', options: ['-c:a', 'aac', '-ar', '8000'] },
+  ];
+
+  for (const { extension, options } of uploadedAudioFormats) {
+    it(`converts a publisher ${extension} upload into an audio-only 128 kbps MP3`, async () => {
+      await mediaDirectory(async dir => {
+        const path = join(dir, 'source.' + extension);
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=200',
+          ...options, '-t', '0.5', '-metadata', 'title=Upload fixture', path]);
+        const result = await normalizeMeditationUpload(Bun.file(path), AbortSignal.timeout(10_000));
+        assert.equal(result.type, 'audio/mpeg');
+        const bytes = Buffer.from(await result.arrayBuffer());
+        const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format',
+          '-of', 'json', 'pipe:0'], { input: bytes }).toString());
+        assert.equal(probe.format.format_name, 'mp3');
+        assert.deepEqual(probe.streams.map(({ codec_name }: { codec_name: string }) => codec_name), ['mp3']);
+        assert.equal(probe.streams[0].bit_rate, '128000');
+        assert.equal(probe.format.tags, undefined);
+      });
+    });
+  }
+
+  it('rejects MP4 uploads that have no audio track', async () => {
+    await mediaDirectory(async dir => {
+      const path = join(dir, 'silent.mp4');
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32',
+        '-c:v', 'mpeg4', '-t', '0.5', path]);
+      await assert.rejects(() => normalizeMeditationUpload(Bun.file(path), AbortSignal.timeout(10_000)),
+        /Não consegui processar o ficheiro de áudio/);
+    });
   });
 });

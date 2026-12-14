@@ -43,6 +43,7 @@ const notices = {
   tags: 'Não consegui obter uma seleção válida de etiquetas.',
   busy: 'Já está a decorrer uma transcrição. Tenta novamente quando terminar.',
   media: 'Não consegui processar o ficheiro de áudio.',
+  audioSize: 'O áudio convertido para MP3 excede 20 MB.',
 };
 
 export class MeditationError extends Error {

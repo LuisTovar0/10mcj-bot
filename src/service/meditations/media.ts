@@ -35,15 +35,39 @@ async function run(command: string[], signal: AbortSignal, stdin?: Buffer) {
   }
 }
 
+const uploadMp3Limit = 20 * 1024 * 1024;
+const cleanAudioLimit = 49_998_999;
+// Below 16 kHz libmp3lame silently caps the bitrate at 64 kbps.
+const uploadEncoding = [ '-af', 'aformat=sample_rates=16000|22050|24000|32000|44100|48000', '-b:a', '128k' ];
+const siteEncoding = [ '-b:a', '96k' ];
+
+async function encodeMp3(path: string, input: string[], signal: AbortSignal,
+                         options: { encoding: string[]; maxBytes: number; stdin?: Buffer; limitError?: 'audioSize' }) {
+  const { encoding, maxBytes, stdin, limitError } = options;
+  await run([ 'ffmpeg', '-v', 'error', '-nostdin', ...input,
+    '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1', '-c:a', 'libmp3lame', ...encoding,
+    '-id3v2_version', '0', '-write_id3v1', '0', '-fs', String(maxBytes + 1), path ], signal, stdin);
+  const { size } = await stat(path);
+  if (!size) throw new MeditationError('media');
+  if (size > maxBytes) throw new MeditationError(limitError ?? 'media');
+  return new Blob([ new Uint8Array(await readFile(path)) ], { type: 'audio/mpeg' });
+}
+
 export async function cleanAudio(bytes: Buffer, signal: AbortSignal): Promise<Blob> {
+  return mediaDirectory(dir => encodeMp3(join(dir, 'meditacao.mp3'),
+    [ '-protocol_whitelist', 'pipe', '-i', 'pipe:0' ], signal, { encoding: siteEncoding, stdin: bytes, maxBytes: cleanAudioLimit }));
+}
+
+export async function normalizeMeditationUpload(file: Blob, signal: AbortSignal, origin: 'upload' | 'cms' = 'upload'): Promise<Blob> {
   return mediaDirectory(async dir => {
-    const path = join(dir, 'meditacao.mp3');
-    await run([ 'ffmpeg', '-v', 'error', '-nostdin', '-protocol_whitelist', 'pipe', '-i', 'pipe:0',
-      '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1', '-c:a', 'libmp3lame', '-b:a', '96k',
-      '-id3v2_version', '0', '-write_id3v1', '0', '-fs', '50000000', path ], signal, bytes);
-    const size = (await stat(path)).size;
-    if (!size || size >= 49999000) throw new MeditationError('media');
-    return new Blob([ new Uint8Array(await readFile(path)) ], { type: 'audio/mpeg' });
+    const encoding = origin === 'upload' ? uploadEncoding : siteEncoding;
+    const source = join(dir, 'upload');
+    signal.throwIfAborted();
+    // MP4 and M4A can store the index at the end and need seekable input.
+    await writeFile(source, file.stream(), { mode: 0o600, signal });
+    return encodeMp3(join(dir, 'meditacao.mp3'), [
+      '-xerror', '-protocol_whitelist', 'file', '-format_whitelist', 'mp3,ogg,mov', '-i', source,
+    ], signal, { encoding, maxBytes: uploadMp3Limit, limitError: 'audioSize' });
   });
 }
 
