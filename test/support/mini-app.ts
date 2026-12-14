@@ -18,7 +18,7 @@ export function launchData(id = testEditor, age = 0) {
     user: JSON.stringify({ id, username: 'editor', first_name: 'Inês & José' }),
   });
   const key = createHmac('sha256', 'WebAppData').update(testBotToken).digest();
-  const data = [...values].map(([k, v]) => k + '=' + v).join('\n');
+  const data = [ ...values ].map(([ k, v ]) => k + '=' + v).join('\n');
   values.set('hash', createHmac('sha256', key).update(data).digest('hex'));
   return values.toString();
 }
@@ -42,26 +42,45 @@ export function miniAppFixture(root: string) {
       apiMethod: async (method, form) => { sends.push({ method, form: form as FormData }); },
     },
     site: {
-      enabled: true, suggestionsEnabled: true, upcoming: async () => [testRecord],
+      enabled: true, suggestionsEnabled: true, upcoming: async () => [ testRecord ],
       find: async () => testRecord, choices: async () => ({
-        authors: [{ id: 'a1', name: 'João' }], tags: [{ id: 't1', name: 'Oração' }],
+        authors: [ { id: 'a1', name: 'João' } ], tags: [ { id: 't1', name: 'Oração' } ],
       }),
-      suggest: async () => ['Oração'],
-      audio: async () => ({ title: testRecord.title, audio: new Blob(['cleaned audio'], { type: 'audio/mpeg' }) }),
-      create: async (input, check) => { await check(); publications.push(input); writes.push('create'); },
+      suggest: async () => [ 'Oração' ],
+      audio: async () => ({ title: testRecord.title, audio: new Blob([ 'cleaned audio' ], { type: 'audio/mpeg' }) }),
+      create: async (input, check) => {
+        await check();
+        publications.push(input);
+        writes.push('create');
+      },
       cmsPost: async () => null,
-      publishCms: async (_, __, check) => { await check(); writes.push('cms'); return testRecord.id; },
-      replaceImage: async (_, __, check) => { await check(); writes.push('image'); },
+      publishCms: async (_, __, check) => {
+        await check();
+        writes.push('cms');
+        return testRecord.id;
+      },
+      replaceImage: async (_, __, check) => {
+        await check();
+        writes.push('image');
+      },
     },
     media: {
       coverEnabled: true, coverBackground: background,
-      coverDefaults: async () => ({ date: testRecord.date, style: { layout: 'vertical', template: 'regular', separatorColor: '#0096aa' },
-        backgroundHash: createHash('sha256').update(await background()).digest('hex'), backgroundLabel: 'Imagem incluída' }),
+      coverDefaults: async () => ({
+        date: testRecord.date, style: { layout: 'vertical', template: 'regular', separatorColor: '#0096aa' },
+        backgroundHash: createHash('sha256').update(await background()).digest('hex'),
+        backgroundLabel: 'Imagem incluída',
+      }),
       createCover: async (owner, input, dir, __, check) => {
         covers.push(input);
         const path = join(dir, 'capa.png');
         await Bun.write(path, Bun.file('files/legacy-thumbnail-pieces/symbol.png'));
-        return { path, name: 'capa.png', type: 'image/png', deliver: async () => { await check(); writes.push('cover:' + owner); } };
+        return {
+          path, name: 'capa.png', type: 'image/png', deliver: async () => {
+            await check();
+            writes.push('cover:' + owner);
+          },
+        };
       },
       createVideo: async (owner, _, dir, __, check) => {
         const path = join(dir, 'meditacao.mp4');

@@ -1,16 +1,40 @@
 @if (loading()) {
-    <mat-progress-bar mode="indeterminate" aria-label="A consultar o site" />
-    <p class="hint" role="status">A consultar o site…</p>
+    <app-task-progress label="A consultar meditações" />
 }
+<ng-template #meditationStatus let-status>
+    <ul class="meditation-status" aria-label="Estado da meditação">
+        @for (check of statusLabels(); track check[0]) {
+            <li>
+                <span aria-hidden="true">{{ statusIcon(status?.[check[0]]) }}</span>
+                {{ check[1] }}
+                <span class="sr-only">{{ status?.[check[0]] == null ? 'Por verificar' : status[check[0]] ? 'Sim' : 'Não' }}</span>
+            </li>
+        }
+    </ul>
+</ng-template>
+<ng-template #editMeditation let-record>
+    @if (canEdit()) {
+        <button matButton="filled" type="button" [disabled]="api.expired()"
+                [attr.aria-label]="'Editar meditação · ' + displayDate(record.date) + ' · ' + record.title"
+                (click)="navigation.edit(record)">Editar meditação
+        </button>
+    }
+</ng-template>
 @switch (operation()) {
     @case ("upcoming") {
         @if (!loading() && !error()) {
             <mat-list role="list" aria-label="Próximas meditações">
                 @for (record of upcoming(); track record.id) {
-                    <mat-list-item role="listitem" class="meditation-record">
+                    <mat-list-item role="listitem" class="meditation-record" lines="3">
                         <time matListItemLine [attr.datetime]="record.date">{{ displayDate(record.date) }}</time>
                         <strong matListItemTitle>{{ record.title }}</strong>
-                        <span matListItemLine>{{ record.author }}</span>
+                        <div matListItemLine>
+                            {{ record.author }}
+                            <ng-container [ngTemplateOutlet]="meditationStatus"
+                                          [ngTemplateOutletContext]="{ $implicit: record.status }" />
+                            <ng-container [ngTemplateOutlet]="editMeditation"
+                                          [ngTemplateOutletContext]="{ $implicit: record }" />
+                        </div>
                     </mat-list-item>
                 } @empty {
                     <mat-list-item role="listitem">Não há meditações por publicar.</mat-list-item>
@@ -20,7 +44,7 @@
     }
     @case ("find") {
         <div [hidden]="review() !== null">
-            <form class="form-stack" (submit)="find($event, date.value)">
+            <form class="form-stack" (submit)="$event.preventDefault(); find(date.value)">
                 <mat-form-field appearance="outline"
                                 subscriptSizing="dynamic"
                                 floatLabel="always"
@@ -37,9 +61,15 @@
                     <mat-card-content>
                         <h3>{{ record.title }}</h3>
                         <p>{{ displayDate(record.date) }} · {{ record.author }}</p>
+                        <ng-container [ngTemplateOutlet]="meditationStatus"
+                                      [ngTemplateOutletContext]="{ $implicit: record.status }" />
                     </mat-card-content>
-                    <mat-card-actions>
-                        <button matButton="outlined" type="button" [disabled]="jobs.submitting('meditations/audio') || api.expired()"
+                    <mat-card-actions class="actions">
+                        <ng-container [ngTemplateOutlet]="editMeditation"
+                                      [ngTemplateOutletContext]="{ $implicit: record }" />
+                        <button matButton="outlined"
+                                type="button"
+                                [disabled]="record.status.audio === false || jobs.submitting('meditations/audio') || api.expired()"
                                 (click)="submit('meditations/audio', {date: record.date})">Obter áudio
                         </button>
                     </mat-card-actions>
@@ -48,7 +78,10 @@
                     <label class="file-field">Nova imagem
                         <input #photo type="file" accept="image/jpeg,image/png" required (change)="validate(photo)">
                     </label>
-                    <button matButton="outlined" type="submit" [disabled]="jobs.submitting('meditations/image') || api.expired()">Rever
+                    <p class="hint">{{ photoUploadHint }}</p>
+                    <button matButton="outlined"
+                            type="submit"
+                            [disabled]="jobs.submitting('meditations/image') || api.expired()">Rever
                         alteração
                     </button>
                 </form>
@@ -63,11 +96,11 @@
                                 floatLabel="always"
                                 [hideRequiredMarker]="true">
                     <mat-label>Data da meditação</mat-label>
-                    <input matInput name="date" type="date" [value]="tomorrow" required>
+                    <input matInput #date name="date" type="date" [value]="tomorrow" required>
                 </mat-form-field>
                 <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
                     <mat-label>Título</mat-label>
-                    <input matInput name="title" type="text" required maxlength="255">
+                    <input matInput #title name="title" type="text" required maxlength="255">
                 </mat-form-field>
                 <mat-form-field appearance="outline" subscriptSizing="dynamic" [hideRequiredMarker]="true">
                     <mat-label>Autor</mat-label>
@@ -78,21 +111,44 @@
                         }
                     </select>
                 </mat-form-field>
-                <fieldset class="tag-field">
-                    <legend>Etiquetas</legend>
-                    <div class="tags grid sm:grid-cols-2">
-                        @for (tag of available.tags; track tag.id) {
-                            <mat-checkbox name="tags" [value]="tag.id">{{ tag.name }}</mat-checkbox>
-                        } @empty {
-                            <p>Não há etiquetas disponíveis.</p>
-                        }
-                    </div>
-                </fieldset>
+                <app-meditation-tags [options]="available.tags" [(selected)]="selectedTags" />
                 <label class="file-field">Áudio da meditação
                     <input #audio type="file" name="audio" required accept="audio/*" (change)="validate(audio)">
                 </label>
-                <button matButton="filled" type="submit" [disabled]="jobs.submitting('meditations/create') || api.expired()">Rever
-                    meditação
+                <p class="hint">Até {{ uploadLimitMb }} MB.</p>
+                @if (canCreateCover()) {
+                    @if (generating()) {
+                        <app-task-progress label="A gerar imagem" [cancellable]="!!coverJob()?.cancellable"
+                                           [disabled]="api.expired()"
+                                           (cancelTask)="cancelImage()" />
+                    } @else if (imageUrl()) {
+                        <div>
+                            <img class="media-preview" [src]="imageUrl()" alt="Imagem gerada para a meditação">
+                            <button matButton type="button" (click)="removeImage()">Remover imagem</button>
+                        </div>
+                    } @else if (cover.error()) {
+                        <p role="alert" class="error">Não foi possível carregar a imagem gerada.</p>
+                        <div class="actions">
+                            <button matButton type="button" [disabled]="api.expired()" (click)="cover.reload()">Tentar
+                                novamente
+                            </button>
+                            <button matButton type="button" (click)="removeImage()">Remover imagem</button>
+                        </div>
+                    } @else {
+                        <button matButton="outlined"
+                                type="button"
+                                aria-haspopup="dialog"
+                                (click)="generateImage(date, title)"
+                                [disabled]="jobs.submitting('cover') || api.expired()">Gerar imagem com IA
+                        </button>
+                        @if (coverJob()?.error; as message) {
+                            <p role="alert" class="error">{{ message }}</p>
+                        }
+                    }
+                }
+                <button matButton="filled" type="submit"
+                        [disabled]="jobs.submitting('cover') || jobs.submitting('meditations/create') || api.expired() || generating() || !!cover.error()">
+                    Rever meditação
                 </button>
             </form>
         }
@@ -102,7 +158,10 @@
             <label class="file-field">Áudio em MP3
                 <input #mp3 type="file" required accept=".mp3,audio/mpeg" (change)="validate(mp3)">
             </label>
-            <button matButton="filled" type="submit" [disabled]="jobs.submitting('meditations/suggest') || api.expired()">Sugerir etiquetas
+            <p class="hint">Até {{ uploadLimitMb }} MB.</p>
+            <button matButton="filled"
+                    type="submit"
+                    [disabled]="jobs.submitting('meditations/suggest') || api.expired()">Sugerir etiquetas
             </button>
         </form>
     }
@@ -116,6 +175,9 @@
                 <p>Autor · {{ draft.author }}<br>Etiquetas · {{ draft.tags }}</p>
             }
             @if (draft.kind === "meditations/create") {
+                @if (imageUrl()) {
+                    <img class="media-preview" [src]="imageUrl()" alt="Imagem da meditação">
+                }
                 <audio controls [src]="draft.url"></audio>
             } @else {
                 <img class="media-preview" [src]="draft.url" alt="Nova imagem da meditação">
@@ -127,7 +189,8 @@
                     (click)="submit(draft.kind, draft.body)">
                 {{ draft.kind === "meditations/create" ? "Confirmar publicação no site" : "Confirmar substituição" }}
             </button>
-            <button matButton type="button" [disabled]="jobs.submitting(draft.kind)" (click)="dismissReview()">Voltar à edição
+            <button matButton type="button" [disabled]="jobs.submitting(draft.kind)" (click)="dismissReview()">Voltar à
+                edição
             </button>
         </mat-card-actions>
     </mat-card>

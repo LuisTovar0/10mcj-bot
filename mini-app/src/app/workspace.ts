@@ -58,7 +58,8 @@ type MainMenuOption =
       @default {
         @if (selectedMeditation(); as meditation) {
           @defer (on immediate) {
-            <app-meditations-site [operation]="meditation.id" />
+            <app-meditations-site [operation]="meditation.id" [podcastLabel]="sessionData()?.podcastLabel"
+                                  [canCreateCover]="!!capabilities()?.createCover" />
           }
         } @else {
           <nav class="tool-menu" aria-labelledby="tool-heading">

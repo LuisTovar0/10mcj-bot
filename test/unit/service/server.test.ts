@@ -155,8 +155,10 @@ describe("[Unit] HTTP server", () => {
   it("runs the signed Telegram flow using the compiled Mini App", async function () {
     this.timeout(90_000);
     const appUrl = baseUrl + "/mini-app";
+    const previousLabel = process.env.PODCAST_LABEL;
     const browser = await chromium.launch();
     try {
+      delete process.env.PODCAST_LABEL;
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
         isMobile: true,
@@ -248,7 +250,7 @@ describe("[Unit] HTTP server", () => {
       const validationMessage = await videoAudio.evaluate((element, size) => {
         const input = element as HTMLInputElement;
         const files = new DataTransfer();
-        files.items.add(new File([new Uint8Array(size)], 'grande.mp3', { type: 'audio/mpeg' }));
+        files.items.add(new File([ new Uint8Array(size) ], 'grande.mp3', { type: 'audio/mpeg' }));
         input.files = files.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
         return input.validationMessage;
@@ -257,6 +259,10 @@ describe("[Unit] HTTP server", () => {
       await uploadPage.close();
 
       const page = await openMiniApp(launch);
+      const loggedLabels: string[] = [];
+      page.on('console', message => {
+        if (message.text().includes('Publicação áudio')) loggedLabels.push(message.text());
+      });
       const { execFileSync } = await import('node:child_process');
       const audioFile = {
         name: 'meditacao.mp3', mimeType: 'audio/mpeg',
@@ -429,6 +435,18 @@ describe("[Unit] HTTP server", () => {
       };
       await openMeditationAction('Próximas meditações');
       await page.getByText('Uma pausa', { exact: false }).waitFor();
+      const checkStatuses = async (label = 'Podcast') => {
+        const status = page.locator('.meditation-status');
+        await status.getByText('YouTube', { exact: false }).waitFor({ state: 'visible' });
+        assert.deepEqual((await status.locator('li').allTextContents()).map(text => text.trim().replace(/\s+/g, ' ')),
+            [ '✅ Imagem Sim', '✅ Áudio Sim', '❔ YouTube Por verificar', `✅ ${ label } Sim` ]);
+        assert.ok(await status.evaluate(list => [ ...list.children ].every(item => {
+          const rect = item.getBoundingClientRect();
+          const parent = list.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= parent.left && rect.right <= parent.right && rect.bottom <= parent.bottom;
+        })));
+      };
+      await checkStatuses();
       const findByDate = async () => {
         await openMeditationAction('Procurar por data');
         await page.getByLabel('Data da meditação').fill('2026-12-10');
@@ -436,6 +454,7 @@ describe("[Unit] HTTP server", () => {
         await page.getByRole('heading', { name: 'Uma pausa' }).waitFor();
       };
       await findByDate();
+      await checkStatuses();
       await button('Obter áudio').click();
       await openResult('Áudio do site', 'audio');
 
@@ -452,14 +471,58 @@ describe("[Unit] HTTP server", () => {
       await page.getByLabel('Data da meditação').fill('2026-12-11');
       await page.getByLabel('Título', { exact: true }).fill('Uma nova meditação');
       await page.getByLabel('Autor').selectOption({ label: 'João' });
-      await page.getByRole('checkbox', { name: 'Oração' }).check();
+      const tags = page.getByRole('combobox', { name: 'Procurar etiquetas' });
+      const prayer = page.getByRole('option', { name: 'Oração', exact: true });
+      const removePrayer = button('Remover Oração');
+      await tags.fill('outra');
+      await page.getByRole('option', { name: 'Nenhuma etiqueta encontrada.' }).waitFor();
+      assert.equal(await prayer.count(), 0);
+      await tags.fill('ORACAO');
+      await prayer.click();
+      await removePrayer.waitFor();
+      assert.equal(await tags.inputValue(), '');
+      await tags.click();
+      await page.getByRole('option', { name: 'Todas as etiquetas estão selecionadas.' }).waitFor();
+      assert.equal(await prayer.count(), 0);
+      await tags.press('Escape');
+      await page.locator('mat-chip-row').getByText('Oração', { exact: true }).click();
+      await removePrayer.waitFor({ state: 'detached' });
+      await tags.click();
+      await prayer.waitFor();
+      await tags.press('ArrowDown');
+      await tags.press('Enter');
+      await removePrayer.waitFor();
+      await removePrayer.click();
+      await removePrayer.waitFor({ state: 'detached' });
+      await tags.click();
+      await prayer.click();
       await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
+      await button('Gerar imagem com IA').tap();
+      const settings = page.getByRole('dialog', { name: 'Gerar imagem com IA' });
+      await settings.getByText('Uma nova meditação').waitFor();
+      await settings.getByText('11/12/2026').waitFor();
+      await settings.getByLabel('Alterar fundo').setInputFiles('files/rapaz.jpg');
+      await settings.getByText('rapaz.jpg', { exact: true }).waitFor();
+      assert.equal(covers.length, 1);
+      await button('Gerar imagem').click();
+      await page.getByRole('img', { name: 'Imagem gerada para a meditação' }).waitFor();
+      assert.equal(covers.length, 2);
+      assert.equal(covers[1].title, 'Uma nova meditação');
+      assert.equal(covers[1].date, '2026-12-11');
+      assert.equal(covers[1].style.template, 'regular');
+      assert.equal(covers[1].background?.size, Bun.file('files/rapaz.jpg').size);
+      assert.equal(covers[1].backgroundHash, undefined);
       await button('Rever meditação').click();
       await page.getByRole('heading', { name: 'Rever publicação' }).waitFor();
+      await page.getByRole('img', { name: 'Imagem da meditação' }).waitFor();
+      await page.getByText('Etiquetas · Oração', { exact: false }).waitFor();
       assert.equal(fixture.writes.includes('create'), false);
       await button('Confirmar publicação no site').click();
       await result('Publicação no site').getByText('Concluído', { exact: true }).waitFor();
       assert.ok(fixture.writes.includes('create'));
+      assert.deepEqual(await fixture.publications[0].image?.arrayBuffer(),
+          await Bun.file('files/legacy-thumbnail-pieces/symbol.png').arrayBuffer());
+
       assert.equal(await page.locator("html").getAttribute("data-closed"), null);
 
       const releaseFailure = Promise.withResolvers<void>();
@@ -501,9 +564,21 @@ describe("[Unit] HTTP server", () => {
       await menu.waitFor();
       await openTool('Resultados');
       await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
+
+      process.env.PODCAST_LABEL = 'Publicação áudio';
+      await page.reload();
+      await menu.waitFor();
+      await openTool('Resultados');
+      await openMeditationAction('Próximas meditações');
+      await checkStatuses('Publicação áudio');
+      await findByDate();
+      await checkStatuses('Publicação áudio');
+      assert.deepEqual(loggedLabels, []);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(compilerRequests, []);
     } finally {
+      if (previousLabel === undefined) delete process.env.PODCAST_LABEL;
+      else process.env.PODCAST_LABEL = previousLabel;
       await browser.close();
     }
   });

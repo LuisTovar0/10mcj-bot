@@ -1,20 +1,22 @@
+import { NgTemplateOutlet } from "@angular/common";
 import type { OnInit } from "@angular/core";
-import { Component, DestroyRef, inject, input, signal } from "@angular/core";
+import { Component, computed, DestroyRef, effect, inject, input, resource, signal } from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
-import { MatCheckboxModule } from "@angular/material/checkbox";
+import { MatDialog } from "@angular/material/dialog";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { MatListModule } from "@angular/material/list";
-import { MatProgressBarModule } from "@angular/material/progress-bar";
-import type { Choice, Meditation, MiniAppJobKind } from "@mini-app/contracts";
+import { meditationCheckIcon, meditationStatusLabels, photoUploadHint, uploadLimitMb } from "@mini-app/contracts";
+import type { Choice, Meditation, MeditationLookup, MiniAppJobKind } from "@mini-app/contracts";
 import { selectedFile, tomorrowInLisbon } from "../../core/form-files";
 
 import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
-import type { MeditationOperation } from "../../core/mini-app-navigation";
-
+import { type MeditationOperation, MiniAppNavigation } from "../../core/mini-app-navigation";
+import { MeditationTags } from "../../shared/meditation-tags";
 import { TaskProgress } from "../../shared/task-progress";
+import { CoverDialog } from "../media/cover-dialog";
 
 interface Review {
   kind: "meditations/image" | "meditations/create";
@@ -30,31 +32,65 @@ interface Review {
 @Component({
   selector: "app-meditations-site",
   imports: [
-    MatButtonModule, MatCardModule, MatCheckboxModule, MatFormFieldModule, MatInputModule, MatListModule,
-    MatProgressBarModule, TaskProgress,
+    MatButtonModule, MatCardModule, MatFormFieldModule, MatInputModule, MatListModule,
+    MeditationTags, NgTemplateOutlet, TaskProgress,
   ],
   templateUrl: "./meditations-site.html",
 })
 export class MeditationsSite implements OnInit {
   readonly operation = input.required<MeditationOperation>();
+  readonly podcastLabel = input<string>();
+  readonly canCreateCover = input(false);
+  readonly canEdit = input(false);
+  protected readonly navigation = inject(MiniAppNavigation);
   protected readonly api = inject(MiniAppApi);
   protected readonly jobs = inject(MiniAppJobs);
+  private readonly dialog = inject(MatDialog);
   private readonly destroy = inject(DestroyRef);
   protected readonly loading = signal(false);
   protected readonly error = signal("");
-  protected readonly upcoming = signal<Meditation[]>([]);
+  protected readonly upcoming = signal<MeditationLookup[]>([]);
   protected readonly choices = signal<{ authors: Choice[]; tags: Choice[] } | undefined>(undefined);
-  protected readonly found = signal<Meditation | null>(null);
+  protected readonly selectedTags = signal<Choice[]>([]);
+  protected readonly found = signal<MeditationLookup | null>(null);
+  protected readonly statusLabels = computed(() => meditationStatusLabels(this.podcastLabel()));
+  protected readonly statusIcon = meditationCheckIcon;
   protected readonly review = signal<Review | null>(null);
-  protected readonly tomorrow = tomorrowInLisbon();
+  protected readonly tomorrow = this.navigation.lookupDate ?? tomorrowInLisbon();
   protected readonly validate = selectedFile;
+  protected readonly photoUploadHint = photoUploadHint;
+  protected readonly uploadLimitMb = uploadLimitMb;
+  private readonly coverId = signal<string | undefined>(undefined);
+  protected readonly coverJob = computed(() => {
+    const id = this.coverId();
+    return id ? this.jobs.items().find(job => job.id === id) : undefined;
+  });
+  protected readonly cover = resource({
+    params: () => {
+      // Keep the downloaded image in the form even after the job expires in Results.
+      const job = this.coverJob();
+      return !job || job.state === "ready" ? this.coverId() : undefined;
+    },
+    loader: ({ params }) => this.api.blob("jobs/" + encodeURIComponent(params) + "/result"),
+  });
+  protected readonly imageUrl = signal("");
+  protected readonly generating = computed(() => this.coverJob()?.state === "running" || this.cover.isLoading());
   private revision = 0;
 
   constructor() {
     this.destroy.onDestroy(() => this.dismissReview());
+    effect(onCleanup => {
+      const url = this.cover.hasValue() ? URL.createObjectURL(this.cover.value()) : "";
+      this.imageUrl.set(url);
+      if (url) onCleanup(() => URL.revokeObjectURL(url));
+    });
   }
 
   ngOnInit(): void {
+    if (this.operation() === "find" && this.navigation.lookupDate) {
+      void this.find(this.navigation.lookupDate);
+      return;
+    }
     void this.load();
   }
 
@@ -66,7 +102,7 @@ export class MeditationsSite implements OnInit {
     this.loading.set(true);
     try {
       if (operation === "upcoming") {
-        this.upcoming.set(await this.api.get<Meditation[]>("meditations/upcoming"));
+        this.upcoming.set(await this.api.get<MeditationLookup[]>("meditations/upcoming"));
       } else {
         this.choices.set(await this.api.get<{ authors: Choice[]; tags: Choice[] }>("meditations/choices"));
       }
@@ -85,13 +121,12 @@ export class MeditationsSite implements OnInit {
     this.error.set("");
   }
 
-  protected async find(event: Event, date: string): Promise<void> {
-    event.preventDefault();
+  protected async find(date: string): Promise<void> {
     this.resetLookup();
     const revision = this.revision;
     this.loading.set(true);
     try {
-      const record = await this.api.post<Meditation>("meditations/find", { date });
+      const record = await this.api.post<MeditationLookup>("meditations/find", { date });
       if (this.revision === revision) this.found.set(record);
     } catch (error) {
       if (this.revision === revision) this.error.set(messageOf(error));
@@ -112,15 +147,48 @@ export class MeditationsSite implements OnInit {
     });
   }
 
+  protected async generateImage(date: HTMLInputElement, title: HTMLInputElement): Promise<void> {
+    if (!this.canCreateCover() || this.generating() || this.jobs.submitting("cover") || this.api.expired()) return;
+    if (!date.reportValidity() || !title.reportValidity()) return;
+    this.error.set("");
+    if (!title.value.trim()) {
+      this.error.set("Indica o título da meditação.");
+      title.focus();
+      return;
+    }
+    const meditation = { title: title.value.trim(), date: date.value, replace: false, sendCopy: true };
+    const data = await CoverDialog.open(this.dialog, meditation);
+    if (!data || this.destroy.destroyed || this.api.expired()) return;
+    data.set("date", meditation.date);
+    data.set("title", meditation.title);
+    try {
+      const job = await this.jobs.submit("cover", data, { stayOnPage: true });
+      this.coverId.set(job.id);
+    } catch (error) {
+      this.error.set(messageOf(error));
+    }
+  }
+
+  protected async cancelImage(): Promise<void> {
+    const job = this.coverJob();
+    if (!job?.cancellable || this.api.expired()) return;
+    this.error.set("");
+    try { await this.jobs.cancel(job); } catch (error) { this.error.set(messageOf(error)); }
+  }
+
+  protected removeImage(): void {
+    this.coverId.set(undefined);
+  }
+
   protected reviewCreation(event: Event, form: HTMLFormElement, input: HTMLInputElement): void {
     event.preventDefault();
+    if (this.generating() || this.cover.error() || this.jobs.submitting("cover") || this.jobs.submitting("meditations/create")) return;
     const file = selectedFile(input);
     const choices = this.choices();
     if (!file || !choices) return;
     const body = new FormData(form);
     const author = choices.authors.find(item => item.id === body.get("author"));
-    const ids = body.getAll("tags");
-    const tags = choices.tags.filter(tag => ids.includes(tag.id));
+    const tags = this.selectedTags();
     if (!author || !tags.length) {
       this.error.set("Seleciona um autor e pelo menos uma etiqueta.");
       return;
@@ -128,6 +196,7 @@ export class MeditationsSite implements OnInit {
     this.error.set("");
     body.set("author", JSON.stringify(author));
     body.set("tags", JSON.stringify(tags));
+    if (this.cover.hasValue()) body.set("image", this.cover.value(), "capa.png");
     this.review.set({
       kind: "meditations/create", title: String(body.get("title")), date: String(body.get("date")),
       file, url: URL.createObjectURL(file), author: author.name, tags: tags.map(tag => tag.name).join(", "), body,
