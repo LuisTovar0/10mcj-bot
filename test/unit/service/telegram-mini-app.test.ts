@@ -94,6 +94,35 @@ describe('[Unit] Mini App workflow API', () => {
     assert.equal(calls, 1);
   });
 
+  it('returns all four checks from the meditation list and date lookup', async () => {
+    const results = await request('meditations/upcoming', undefined, { method: 'GET' });
+    assert.deepEqual(await results.json(), [ testRecord ]);
+    const match = await request('meditations/find', { date: testRecord.date });
+    assert.deepEqual(await match.json(), testRecord);
+  });
+
+  it('only serves the configured podcast label and meditation lookups to editors', async () => {
+    const previous = process.env.PODCAST_LABEL;
+    try {
+      process.env.PODCAST_LABEL = '  Publicação áudio  ';
+      const unauthorized = await request('session', undefined, { auth: '' });
+      assert.equal(unauthorized.status, 401);
+      assert.equal((await unauthorized.json()).podcastLabel, undefined);
+      const member = await request('session', undefined, { id: 17 });
+      assert.equal((await member.json()).podcastLabel, undefined);
+      const upcoming = await request('meditations/upcoming', undefined, { id: 17, method: 'GET' });
+      assert.equal(upcoming.status, 403);
+      assert.equal((await request('meditations/find', { date: testRecord.date }, { auth: '' })).status, 401);
+      const editor = await request('session');
+      assert.equal((await editor.json()).podcastLabel, 'Publicação áudio');
+      delete process.env.PODCAST_LABEL;
+      assert.equal((await (await request('session')).json()).podcastLabel, 'Podcast');
+    } finally {
+      if (previous === undefined) delete process.env.PODCAST_LABEL;
+      else process.env.PODCAST_LABEL = previous;
+    }
+  });
+
   it('rejects invalid launch data before looking up access and enforces admission on every known route', async () => {
     let calls = 0;
     fixture.services.lists.admission = async () => { calls++; return 'blocked'; };

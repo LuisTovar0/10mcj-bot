@@ -1,4 +1,4 @@
-import { type Choice, displayDate, type Meditation, MeditationError, parseDate } from './meditation';
+import { type Choice, displayDate, type Meditation, type MeditationAssets, MeditationError, parseDate } from './meditation';
 import { type Credentials, formValues, podcastPath, required, Session } from './session';
 
 const categoriesPath = '/pt/admin/category';
@@ -36,7 +36,7 @@ function idFrom(row: Element, path: string, url: string): string {
   return id;
 }
 
-function cell(row: HTMLTableRowElement, field: string): HTMLTableCellElement {
+function optionalCell(row: HTMLTableRowElement, field: string): HTMLTableCellElement | null {
   const named = row.querySelector<HTMLTableCellElement>(`td[data-column="${ field }"], td[data-property="${ field }"]`);
   if (named) return named;
   const headers = row.closest('table')?.querySelectorAll('thead th');
@@ -44,7 +44,24 @@ function cell(row: HTMLTableRowElement, field: string): HTMLTableCellElement {
     const href = th.querySelector<HTMLAnchorElement>('a[href]')?.href;
     return th.getAttribute('data-column') === field || (href && new URL(href).searchParams.has('sort[' + field + ']'));
   });
-  return required(row.cells.item(index));
+  return row.cells.item(index);
+}
+
+function cell(row: HTMLTableRowElement, field: string): HTMLTableCellElement {
+  return required(optionalCell(row, field));
+}
+
+function assetStatus(cell: HTMLTableCellElement | null) {
+  const value = cell?.textContent.trim().normalize('NFC').toLowerCase();
+  if (value === 'sim') return true;
+  if (value === 'não') return false;
+  return null;
+}
+
+export type SiteMeditation = Meditation & { assets: MeditationAssets };
+
+export function readMeditationAssets(row: HTMLTableRowElement): MeditationAssets {
+  return { image: assetStatus(optionalCell(row, 'image')), audio: assetStatus(optionalCell(row, 'audio')) };
 }
 
 function options(form: HTMLFormElement, name: string, session: Session): Choice[] {
@@ -138,24 +155,37 @@ export class MeditationSite {
         id: idFrom(row, podcastPath, url), date, title: session.label(cell(row, 'title').textContent),
         author: session.label(cell(row, 'author').textContent),
       };
-      return { record, audio: audioPlayer(row, url) };
+      return { record, audio: audioPlayer(row, url), assets: readMeditationAssets(row) };
     });
   }
 
-  upcoming(day: string): Promise<Meditation[]> {
+  upcoming(day: string): Promise<SiteMeditation[]> {
     return this.operation(async session => (await this.records(session, day, '>'))
-        .map(row => row.record).filter(row => row.date > day).sort((a, b) => a.date.localeCompare(b.date)));
+        .map(({ record, assets }) => ({ ...record, assets }))
+        .filter(row => row.date > day).sort((a, b) => a.date.localeCompare(b.date)), AbortSignal.timeout(22_000));
+  }
+
+  private async byDate(session: Session, day: string) {
+    const rows = (await this.records(session, day, '=')).filter(row => row.record.date === day);
+    if (rows.length > 1) throw new MeditationError('ambiguous');
+    return rows[0] ?? null;
   }
 
   private async lookup(session: Session, day: string) {
-    const rows = (await this.records(session, day, '=')).filter(row => row.record.date === day);
-    if (!rows.length) throw new MeditationError('missing');
-    if (rows.length !== 1) throw new MeditationError('ambiguous');
-    return rows[0];
+    const row = await this.byDate(session, day);
+    if (!row) throw new MeditationError('missing');
+    return row;
   }
 
   find(day: string) {
     return this.operation(async session => (await this.lookup(session, day)).record);
+  }
+
+  findWithAssets(day: string): Promise<SiteMeditation> {
+    return this.operation(async session => {
+      const { record, assets } = await this.lookup(session, day);
+      return { ...record, assets };
+    }, AbortSignal.timeout(22_000));
   }
 
   audio(day: string, signal?: AbortSignal) {

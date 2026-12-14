@@ -21,7 +21,10 @@ import type ISimpleUserService from "../../../../src/service/interfaces/i-simple
 import type IVideoService from "../../../../src/service/interfaces/i-video.service";
 import { VideoInputError } from "../../../../src/service/interfaces/i-video.service";
 import { mediaDirectory, TagSuggestions } from "../../../../src/service/meditations/media";
+import { displayDate, lisbonDay } from "../../../../src/service/meditations/meditation";
 import { MeditationSite } from "../../../../src/service/meditations/site";
+import { MeditationWorkflows } from "../../../../src/service/meditations/workflows";
+import { YoutubeCatalog } from "../../../../src/service/meditations/youtube";
 import LocalConvoMemoryService from "../../../../src/service/telegram-bot/local-convo-memory.service";
 import { TelegramChatUnavailable } from "../../../../src/service/telegram-bot/telegram-rejection";
 import { parseTelegramUserId } from "../../../../src/service/telegram-bot/telegram-user-id";
@@ -611,18 +614,27 @@ describe("Telegram permissions through Botgram", () => {
 
   it('starts meditation commands directly and preserves other active drafts', async () => {
     const upcoming = MeditationSite.prototype.upcoming;
+    const findWithAssets = MeditationSite.prototype.findWithAssets;
     const choices = MeditationSite.prototype.choices;
-    const audio = MeditationSite.prototype.audio;
+    const audio = MeditationWorkflows.prototype.audio;
+    const check = YoutubeCatalog.prototype.check;
     const enabled = Object.getOwnPropertyDescriptor(TagSuggestions.prototype, 'enabled')!;
+    const previousLabel = process.env.PODCAST_LABEL;
     let requestedDate = '';
-    MeditationSite.prototype.upcoming = async () => [];
+    const record = { date: '2031-02-01', id: '1', title: 'Título', author: 'Autor', assets: { image: true, audio: false } };
+    MeditationSite.prototype.upcoming = async () => [ record ];
+    MeditationSite.prototype.findWithAssets = async date => ({
+      ...record, date, assets: { image: true, audio: date !== record.date },
+    });
     MeditationSite.prototype.choices = async () => ({ authors: [], tags: [] });
-    MeditationSite.prototype.audio = async date => {
+    MeditationWorkflows.prototype.audio = async date => {
       requestedDate = date;
-      throw new Error('test');
+      return { title: record.title, audio: new Blob(['fixture MP3'], { type: 'audio/mpeg' }) };
     };
+    YoutubeCatalog.prototype.check = async records => records.map(() => true);
     Object.defineProperty(TagSuggestions.prototype, 'enabled', { ...enabled, get: () => true });
     try {
+      delete process.env.PODCAST_LABEL;
       await send(visitorId, '/pt_med_get');
       assert.match(replies.at(-1)!, /approved editors/);
       await whitelist.add(editorId);
@@ -631,7 +643,8 @@ describe("Telegram permissions through Botgram", () => {
       assert.match(replies.at(-1)!, /Escolhe amanhã/);
       await send(editorId, '/cancel');
       await send(editorId, '/pt_med_list');
-      assert.match(replies.at(-1)!, /Não há meditações/);
+      assert.match(replies.at(-1)!, /✅ Imagem · ❌ Áudio · ✅ YouTube · ❔ Podcast/);
+      process.env.PODCAST_LABEL = '  Publicação áudio  ';
       await send(editorId, '/pt_med_get');
       assert.match(replies.at(-1)!, /Escolhe amanhã/);
       assert.ok(button('Cancelar'));
@@ -639,7 +652,9 @@ describe("Telegram permissions through Botgram", () => {
       await send(editorId, '/pt_med_image');
       assert.match(replies.at(-1)!, /tarefa em curso/);
       assert.equal(await memory.wholeConvo(editorId), active);
-      await send(editorId, '/cancel');
+      await send(editorId, '01/02/2031');
+      assert.match(replies.at(-1)!, /01\/02\/2031 · Título · Autor\n✅ Imagem · ❌ Áudio · ✅ YouTube · ❔ Publicação áudio/);
+      assert.equal(telegramMethods.includes('sendAudio'), false);
 
       await send(editorId, '/pt_med_image');
       assert.match(replies.at(-1)!, /DD\/MM\/AAAA/);
@@ -650,8 +665,13 @@ describe("Telegram permissions through Botgram", () => {
       await send(editorId, '/pt_med_suggest');
       assert.match(replies.at(-1)!, /MP3/);
       await send(editorId, '/cancel');
-      await send(editorId, '/pt_med_tomorrow');
-      assert.match(requestedDate, /^\d{4}-\d{2}-\d{2}$/);
+      await send(editorId, '/pt_med_get');
+      process.env.PODCAST_LABEL = '   ';
+      const tomorrow = lisbonDay(new Date(), 1);
+      await press(editorId, button('Amanhã · ' + displayDate(tomorrow)));
+      assert.equal(requestedDate, tomorrow);
+      assert.match(replies.at(-1)!, /✅ Imagem · ✅ Áudio · ✅ YouTube · ❔ Podcast/);
+      assert.equal(telegramMethods.filter(method => method === 'sendAudio').length, 1);
       assert.equal(await memory.exists(editorId), false);
 
       await send(editorId, '/pt_img_ai Uma capa');
@@ -659,9 +679,13 @@ describe("Telegram permissions through Botgram", () => {
       assert.match(replies.at(-1)!, /tarefa em curso/);
       assert.equal(await memory.getCommand(editorId), 'pt_img_ai');
     } finally {
+      if (previousLabel === undefined) delete process.env.PODCAST_LABEL;
+      else process.env.PODCAST_LABEL = previousLabel;
       MeditationSite.prototype.upcoming = upcoming;
+      MeditationSite.prototype.findWithAssets = findWithAssets;
       MeditationSite.prototype.choices = choices;
-      MeditationSite.prototype.audio = audio;
+      MeditationWorkflows.prototype.audio = audio;
+      YoutubeCatalog.prototype.check = check;
       Object.defineProperty(TagSuggestions.prototype, 'enabled', enabled);
     }
   });

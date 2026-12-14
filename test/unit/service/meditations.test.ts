@@ -7,7 +7,7 @@ import { cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOpt
 import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
 import { formValues, Session } from '../../../src/service/meditations/session';
 import { emojiCount, publisherTexts } from '../../../src/service/meditations/publisher-text';
-import { detailAudio } from '../../../src/service/meditations/site';
+import { detailAudio, readMeditationAssets } from '../../../src/service/meditations/site';
 import { textPages } from '../../../src/service/telegram-bot/commands/meditation.commands';
 
 describe('Portuguese meditation tools', () => {
@@ -81,6 +81,18 @@ describe('Portuguese meditation tools', () => {
       assert.throws(() => detailAudio(dom.window.document, url), /não tem áudio/);
       dom.window.document.body.innerHTML += '<audio><source src="/media/audio.mp3"></audio>';
       assert.equal(detailAudio(dom.window.document, url), new URL('/media/audio.mp3', url).href);
+    } finally { dom.window.close(); }
+  });
+
+  it('reads CMS availability without confusing absent and unrecognized media markers', () => {
+    const dom = new JSDOM('<table><tr><td data-column="audio"> Sim </td><td data-column="image">Não</td></tr></table>');
+    try {
+      const row = dom.window.document.querySelector('tr')!;
+      assert.deepEqual(readMeditationAssets(row), { audio: true, image: false });
+      row.cells[1].textContent = 'A processar';
+      assert.deepEqual(readMeditationAssets(row), { audio: true, image: null });
+      row.cells[0].remove();
+      assert.deepEqual(readMeditationAssets(row), { audio: null, image: null });
     } finally { dom.window.close(); }
   });
 

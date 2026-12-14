@@ -7,7 +7,10 @@ import { MiniAppJobs } from '../../src/service/telegram-mini-app/jobs';
 
 export const testBotToken = 'test-bot-token';
 export const testEditor = 7000000001;
-export const testRecord = { id: 'm1', date: '2026-12-10', title: 'Uma pausa', author: 'João' };
+export const testRecord = {
+  id: 'm1', date: '2026-12-10', title: 'Uma pausa', author: 'João',
+  status: { image: true, audio: true, youtube: null, podcast: true },
+};
 
 export function launchData(id = testEditor, age = 0) {
   const values = new URLSearchParams({

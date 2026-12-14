@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { VideoInputError } from '../../interfaces/i-video.service';
 import { mediaDirectory } from '../../meditations/media';
 import {
-  type Choice, displayDate, lisbonDay, type Meditation, MeditationError, parseDate,
+  type Choice, displayDate, lisbonDay, type Meditation, meditationCheckIcon, meditationStatusLabels, MeditationError,
+  type MeditationLookup, parseDate,
 } from '../../meditations/meditation';
+import { podcastLabel } from '../../meditations/podcast';
 import { getMeditationWorkflows } from '../../meditations/workflows';
 import { type BotMenu, menuButton, type RegisterMenuAction, startWorkflow } from '../bot-menu';
 import type IBotUtilsService from '../interfaces/i-bot-utils.service';
@@ -20,7 +22,7 @@ type Step = 'menu' | 'list' | 'getDate' | 'imageDate' | 'photo' | 'imageReview' 
 export interface MeditationDraft {
   step: Step;
   page: number;
-  records?: Meditation[];
+  records?: (Meditation | MeditationLookup)[];
   record?: Meditation;
   date?: string;
   title?: string;
@@ -54,6 +56,12 @@ export function textPages(lines: string[], budget = 3300): string[] {
   }
   if (page) pages.push(page);
   return pages;
+}
+
+function meditationSummary(record: Meditation | MeditationLookup): string {
+  const statuses = meditationStatusLabels(podcastLabel()).map(([ key, label ]) =>
+      meditationCheckIcon('status' in record ? record.status[key] : null) + ' ' + label);
+  return `${ displayDate(record.date) } · ${ record.title } · ${ record.author }\n${ statuses.join(' · ') }`;
 }
 
 export class MeditationCommands {
@@ -159,7 +167,7 @@ export class MeditationCommands {
     const draft = convo.data.meditation;
     const list = draft.step === 'list';
     const choices = draft.step === 'author' ? draft.authors : draft.tags;
-    const lines = list ? draft.records!.map(m => `${ displayDate(m.date) } · ${ m.title } · ${ m.author }`)
+    const lines = list ? draft.records!.map(meditationSummary)
         : choices!.map((choice, index) => `${ index + 1 }. ${ choice.name }`);
     const pages = textPages(lines, 1600);
     const index = Math.max(0, Math.min(draft.page, pages.length - 1));
@@ -196,7 +204,7 @@ export class MeditationCommands {
         if (draft.step === 'getDate') return this.deliverAudio(msg, menu, date);
         draft.date = date;
         if (draft.step === 'imageDate') {
-          draft.record = await this.workflows.find(date);
+          draft.record = await this.workflows.findForImage(date);
           draft.step = 'photo';
           return prompt(`Envia a nova foto para «${ draft.record.title }» (${ displayDate(date) }).`);
         }
@@ -295,16 +303,20 @@ export class MeditationCommands {
   }
 
   private async deliverAudio(msg: PrivateChatUpdate, menu: BotMenu, date: string) {
+    const id = msg.chat.id;
+    const record = await this.workflows.find(date);
+    await this.lists.ensureEditor(msg, true);
+    await this.convos.delete(id);
+    await menu.send(id, meditationSummary(record), back);
+    if (record.status.audio === false) return;
     const signal = AbortSignal.timeout(120_000);
     const result = await this.workflows.audio(date, signal);
     const body = new FormData();
-    body.set('chat_id', String(msg.chat.id));
+    body.set('chat_id', String(id));
     body.set('audio', result.audio, 'meditacao.mp3');
     body.set('caption', result.title);
     await this.lists.ensureEditor(msg, true);
     await this.api.apiMethod('sendAudio', body, signal);
-    await this.convos.delete(msg.chat.id);
-    await menu.send(msg.chat.id, 'Áudio enviado.', back);
   }
 
   private async startSuggestions(msg: PrivateChatUpdate, menu: BotMenu, convo: Workflow, file: string) {

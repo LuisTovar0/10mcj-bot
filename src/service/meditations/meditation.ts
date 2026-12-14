@@ -10,6 +10,29 @@ export interface Meditation {
   author: string;
 }
 
+export type MeditationCheck = boolean | null;
+
+export interface MeditationAssets {
+  image: MeditationCheck;
+  audio: MeditationCheck;
+}
+
+export interface MeditationLookup extends Meditation {
+  status: MeditationAssets & { youtube: MeditationCheck; podcast: MeditationCheck };
+}
+
+export const meditationCheckLabels = {
+  image: 'Imagem', audio: 'Áudio', youtube: 'YouTube', podcast: 'Podcast',
+} as const;
+
+export function meditationStatusLabels(podcast: string = meditationCheckLabels.podcast) {
+  return Object.entries({ ...meditationCheckLabels, podcast }) as [ keyof MeditationLookup['status'], string ][];
+}
+
+export function meditationCheckIcon(value: MeditationCheck | undefined) {
+  return value == null ? '❔' : value ? '✅' : '❌';
+}
+
 const lisbon = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit',
 });

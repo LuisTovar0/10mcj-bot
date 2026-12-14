@@ -30,6 +30,7 @@ export interface MiniAppJob {
 export interface MiniAppSession {
   capabilities: MiniAppCapabilities;
   channel?: string;
+  podcastLabel?: string;
   jobs: MiniAppJob[];
 }
 
@@ -59,4 +60,5 @@ export interface MiniAppCoverDefaults {
   backgroundLabel: string;
 }
 
-export type { Choice, Meditation } from '../meditations/meditation';
+export type { Choice, Meditation, MeditationLookup } from '../meditations/meditation';
+export { meditationCheckIcon, meditationStatusLabels } from '../meditations/meditation';

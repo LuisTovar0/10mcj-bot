@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { MiniAppMedia } from '../mini-app-media/media';
 import { formatMeditation, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
+import { podcastLabel } from '../meditations/podcast';
 import type { MeditationWorkflows } from '../meditations/workflows';
 import BotError from '../telegram-bot/bot-error';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
@@ -42,7 +43,7 @@ const jobDefinitions = {
 const apiPrefix = '/mini-app/api';
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 
-type ApiRoute = (request: BunRequest) => Response | Promise<Response>;
+type ApiRoute = (request: BunRequest, server: { timeout(request: Request, seconds: number): void }) => Response | Promise<Response>;
 type ApiHandler = (request: BunRequest, userId: number) => ReturnType<ApiRoute>;
 type OwnedJob = ReturnType<MiniAppJobs['find']>;
 
@@ -204,8 +205,8 @@ async function submitJob(request: Request, svc: MiniAppServices, userId: number,
 }
 
 export function createMiniAppRoutes(svc: MiniAppServices) {
-  function route(method: 'GET' | 'POST', handler: ApiHandler): ApiRoute {
-    return async request => {
+  function route(method: 'GET' | 'POST', handler: ApiHandler, idleTimeout?: number): ApiRoute {
+    return async (request, server) => {
       // Bun decodes parameters, but job URLs require the ID to appear literally in the path.
       const { jobId } = request.params;
       if (jobId !== undefined && (!/^[\w-]+$/.test(jobId) || new URL(request.url).pathname.includes('%')))
@@ -218,6 +219,7 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
         const user = verifyMiniAppUser(request.headers.get('authorization'), svc.telegram.token);
         if (!user)
           return json({ error: 'Fecha a janela e volta a abrir a aplicação no Telegram.' }, 401);
+        if (idleTimeout) server.timeout(request, idleTimeout);
         await access(svc, user.id);
         return await handler(request, user.id);
       } catch (error) {
@@ -228,8 +230,8 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
     };
   }
 
-  const get = (handler: ApiHandler) => route('GET', handler);
-  const post = (handler: ApiHandler) => route('POST', handler);
+  const get = (handler: ApiHandler, idleTimeout?: number) => route('GET', handler, idleTimeout);
+  const post = (handler: ApiHandler, idleTimeout?: number) => route('POST', handler, idleTimeout);
 
   function withFeature(feature: keyof MiniAppCapabilities, handler: ApiHandler): ApiHandler {
     return async (request, userId) => {
@@ -252,6 +254,7 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
       const caps = await capabilities(svc, userId);
       return json({
         capabilities: caps, channel: caps.publishChannel ? svc.channel : undefined,
+        podcastLabel: caps.meditations ? podcastLabel() : undefined,
         jobs: svc.jobs.list(userId).filter(job => caps[jobDefinitions[job.kind].feature]),
       } satisfies MiniAppSession);
     }),
@@ -269,12 +272,13 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
       return json({ ...defaults, ...style });
     })),
     '/cover/background': get(withFeature('createCover', (request, userId) => coverBackground(request, svc, userId))),
-    '/meditations/upcoming': get(withFeature('meditations', async () => json(await svc.site.upcoming()))),
+    // The CMS lookup (up to 22s) precedes the podcast check (up to 60s).
+    '/meditations/upcoming': get(withFeature('meditations', async () => json(await svc.site.upcoming())), 90),
     '/meditations/choices': get(withFeature('meditations', async () => json(await svc.site.choices()))),
     '/meditations/find': post(withFeature('meditations', async request => {
       const { date } = await readInput(request, false);
       return json(await svc.site.find(dateField(date)));
-    })),
+    }), 90),
   };
   for (const kind of Object.keys(jobDefinitions) as MiniAppJobKind[]) {
     endpoints['/' + kind] = post(withFeature(jobDefinitions[kind].feature,

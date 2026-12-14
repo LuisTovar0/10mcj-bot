@@ -1,8 +1,10 @@
 import { normalizePhoto } from '../mini-app-media/photo';
 import { cleanAudio, TagSuggestions } from './media';
-import { type Choice, displayDate, lisbonDay, type Meditation, MeditationError, parseDate } from './meditation';
+import { type Choice, displayDate, lisbonDay, type Meditation, MeditationError, type MeditationLookup, parseDate } from './meditation';
+import { configuredPodcastProvider, type PodcastProvider } from './podcast';
 import { meditationCredentials } from './session';
-import { MeditationSite } from './site';
+import { MeditationSite, type SiteMeditation } from './site';
+import { YoutubeCatalog } from './youtube';
 
 type Authorize = () => Promise<void>;
 
@@ -17,7 +19,9 @@ function validDate(date: string): string {
 }
 
 export class MeditationWorkflows {
-  constructor(private readonly site: MeditationSite | undefined, private readonly suggestions: TagSuggestions) {}
+  constructor(private readonly site: MeditationSite | undefined, private readonly suggestions: TagSuggestions,
+              private readonly youtube: Pick<YoutubeCatalog, 'check'>,
+              private readonly podcast: PodcastProvider) {}
 
   get enabled() { return !!this.site; }
   get transcriptEnabled() { return this.suggestions.transcriptEnabled; }
@@ -29,9 +33,27 @@ export class MeditationWorkflows {
     return this.site;
   }
 
-  upcoming() { return this.catalog.upcoming(lisbonDay()); }
+  private async withStatus(records: SiteMeditation[]): Promise<MeditationLookup[]> {
+    if (!records.length) return [];
+    const [ youtube, podcast ] = await Promise.allSettled([ this.youtube.check(records), this.podcast.check(records) ]);
+    return records.map(({ assets, ...record }, index) => ({
+      ...record,
+      status: {
+        ...assets,
+        youtube: (youtube.status === 'fulfilled' ? youtube.value[index] : null) ?? null,
+        podcast: (podcast.status === 'fulfilled' ? podcast.value[index] : null) ?? null,
+      },
+    }));
+  }
 
-  find(date: string) { return this.catalog.find(validDate(date)); }
+  async upcoming() { return this.withStatus(await this.catalog.upcoming(lisbonDay())); }
+
+  async find(date: string) {
+    const [ record ] = await this.withStatus([ await this.catalog.findWithAssets(validDate(date)) ]);
+    return record;
+  }
+
+  findForImage(date: string) { return this.catalog.find(validDate(date)); }
 
   choices() { return this.catalog.choices(); }
 
@@ -77,10 +99,17 @@ export class MeditationWorkflows {
 }
 
 let suggestions: TagSuggestions | undefined;
+let youtube: YoutubeCatalog | undefined;
+let podcast: PodcastProvider | undefined;
+
+export function getPodcastProvider() {
+  return podcast ??= configuredPodcastProvider();
+}
 
 export function getMeditationWorkflows() {
   const credentials = meditationCredentials();
   // Both entry points must share the transcription slot, even if they have separate site sessions.
   suggestions ??= new TagSuggestions();
-  return new MeditationWorkflows(credentials && new MeditationSite(credentials), suggestions);
+  youtube ??= new YoutubeCatalog();
+  return new MeditationWorkflows(credentials && new MeditationSite(credentials), suggestions, youtube, getPodcastProvider());
 }
