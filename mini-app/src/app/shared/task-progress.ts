@@ -8,6 +8,9 @@ import { MatTooltipModule } from "@angular/material/tooltip";
   imports: [ MatButtonModule, MatProgressSpinnerModule, MatTooltipModule ],
   template: `
     <mat-spinner [diameter]="size()" [attr.aria-label]="label()" />
+    @if (queuePosition(); as position) {
+      <span role="status">Na fila · posição {{ position }}</span>
+    }
     @if (cancellable()) {
       <button matIconButton type="button" [matTooltip]="cancelLabel()" [attr.aria-label]="cancelLabel()"
               [disabled]="disabled()" (click)="cancelTask.emit()">
@@ -30,6 +33,7 @@ import { MatTooltipModule } from "@angular/material/tooltip";
 })
 export class TaskProgress {
   readonly label = input.required<string>();
+  readonly queuePosition = input<number>();
   readonly cancelLabel = input("Cancelar tarefa");
   readonly size = input(20);
   readonly cancellable = input(false);

@@ -472,18 +472,13 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         return { scheduledAt: input.date + 'T00:00:00.000Z' };
       },
     };
-    let coverAttempts = 0;
     const media = {
       ...services.media,
       createVideo: async (...args: Parameters<typeof services.media.createVideo>) => {
         await assertDraftAudio(args[1].audio);
         return services.media.createVideo(...args);
       },
-      createCover: async (_owner: number, input: Parameters<typeof services.media.createCover>[1], dir: string, signal: AbortSignal) => {
-        if (++coverAttempts === 1) {
-          signal.throwIfAborted();
-          await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-        }
+      createCover: async (_owner: number, input: Parameters<typeof services.media.createCover>[1], dir: string) => {
         covers.push(input);
         const path = join(dir, 'capa.jpg');
         await Bun.write(path, Bun.file('files/rapaz.jpg'));
@@ -618,6 +613,8 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         assert.ok(active);
         for (const action of [ 'audio', 'image', 'transcript' ] as const) assert.equal(active.actions[action]?.state, 'running');
         assert.notEqual(active.actions.image?.cancelId, active.actions.transcript?.cancelId);
+        assert.equal(active.actions.image?.queuePosition, 1);
+        assert.equal(active.actions.transcript?.queuePosition, undefined);
         const interrupted = await newPublisher().current(testEditor);
         assert.equal(interrupted?.actions.image?.state, 'failed');
         assert.equal(interrupted?.actions.transcript?.state, 'failed');
@@ -630,12 +627,15 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         assert.ok((await saved).ok());
         releaseResponse.resolve();
         assert.ok((await delayed).ok());
+        await waitForText('Na fila · posição 1');
         await cancelImage.click();
         await waitForText('Tarefa cancelada.');
         const afterCancel = await publisher.current(testEditor);
         assert.equal(afterCancel?.actions.transcript?.state, 'running');
         assert.equal(afterCancel?.actions.audio?.state, 'running');
         assert.equal(afterCancel?.actions.image?.state, 'cancelled');
+        assert.equal(afterCancel?.actions.image?.queuePosition, undefined);
+        assert.equal(covers.length, 0);
         assert.equal(await subtitle.inputValue(), 'Edição durante as tarefas');
         finishAudio.resolve();
         finishTranscript.resolve();

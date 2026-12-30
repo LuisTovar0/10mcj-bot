@@ -21,6 +21,7 @@ export interface MiniAppJob {
   kind: MiniAppJobKind;
   state: 'running' | 'ready' | 'failed' | 'cancelled' | 'uncertain';
   cancellable: boolean;
+  queuePosition?: number;
   createdAt: number;
   expiresAt?: number;
   delivery?: 'pending' | 'sent' | 'failed' | 'uncertain' | 'chat-unavailable';
@@ -89,6 +90,7 @@ export interface PublisherResult {
   message?: string;
   jobId?: string;
   cancelId?: string;
+  queuePosition?: number;
   emojiOptions?: string[];
 }
 

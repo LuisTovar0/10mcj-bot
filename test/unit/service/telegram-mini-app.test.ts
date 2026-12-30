@@ -2,7 +2,7 @@ import { serve, type Server } from 'bun';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../../../src/service/media-limits';
 import { MeditationError } from '../../../src/service/meditations/meditation';
@@ -374,6 +374,54 @@ describe('[Unit] Mini App workflow API', () => {
       for (const item of jobs.list(owner)) jobs.cancel(owner, item.id);
     }
     await job(other.id);
+  });
+
+  it('stages queued uploads, tracks positions across owners and skips cancelled work before rendering', async () => {
+    const { jobs, media } = fixture.services;
+    const hold = Promise.withResolvers<void>();
+    const first = jobs.start(10, 'cover', randomUUID(), async () => {
+      await hold.promise;
+      return {};
+    });
+    const renders: string[] = [];
+    const create = media.createVideo;
+    media.createVideo = async (owner, inputs, ...rest) => {
+      renders.push(await inputs.audio.text());
+      assert.equal(inputs.audio.type, 'audio/mpeg');
+      assert.equal(await inputs.photo.text(), 'image');
+      return create(owner, inputs, ...rest);
+    };
+    const upload = async (audio: string, key: string) => {
+      const body = new FormData();
+      body.set('audio', new Blob([ audio ], { type: 'audio/mpeg' }), 'audio.mp3');
+      body.set('photo', new Blob([ 'image' ]), 'photo.jpg');
+      return (await request('video', body, { key })).json() as Promise<MiniAppJob>;
+    };
+    const waiting = async () => (await readdir(root)).filter(name => name.startsWith('waiting-'));
+    const key = randomUUID();
+    try {
+      const second = await upload('skip', key);
+      assert.equal(second.queuePosition, 1);
+      assert.equal((await upload('skip', key)).id, second.id);
+      const third = await upload('keep', randomUUID());
+      assert.equal(third.queuePosition, 2);
+      assert.equal(third.cancellable, true);
+      for (let i = 0; i < 100 && (await waiting()).length !== 2; i++) await delay(5);
+      assert.equal((await waiting()).length, 2);
+      await request('jobs/' + second.id + '/cancel');
+      assert.equal((await job(second.id)).state, 'cancelled');
+      assert.equal(jobs.find(testEditor, third.id).view.queuePosition, 1);
+      assert.equal(first.state, 'running');
+      assert.deepEqual(renders, []);
+      hold.resolve();
+      const done = await job(third.id);
+      assert.equal(done.state, 'ready', done.error);
+      assert.equal(done.queuePosition, undefined);
+      assert.deepEqual(renders, [ 'keep' ]);
+      assert.deepEqual(await waiting(), []);
+    } finally {
+      hold.resolve();
+    }
   });
 
   it('cancels the owner’s job and expires temporary files after an hour', async () => {

@@ -43,6 +43,7 @@ interface PublisherWork {
   action: PublisherAction;
   controller: AbortController;
   cancelId?: string;
+  queuePosition?: number;
 }
 
 interface ActionOptions {
@@ -106,7 +107,9 @@ export class MeditationPublisher {
           ? { state: 'uncertain', message: unconfirmedDelivery(action) }
           : interrupted || lostVideo
               ? { state: 'failed', message: interruptedTask(action) }
-              : { ...status, cancelId: status.state === 'running' ? task?.cancelId : undefined };
+              : status.state === 'running'
+                  ? { ...status, cancelId: task?.cancelId, queuePosition: task?.queuePosition }
+                  : status;
     }
     return { ...fields, actions: visible };
   }
@@ -441,8 +444,19 @@ export class MeditationPublisher {
     const recorded = Promise.withResolvers<void>();
     let result: PublisherResult;
     try {
-      await auth();
-      result = { ...await this.execute(draft, work, options, auth, recorded.promise), state: 'ready' };
+      const execute = async () => {
+        await auth();
+        return this.execute(draft, work, options, auth, recorded.promise);
+      };
+      const { jobs } = this.services;
+      const transcribing = (action === 'transcript' || action === 'tags') && !draft.transcript;
+      // Video joins the same queue via its cancellable history job. Never enqueue the parent as well.
+      const output = action === 'image' || transcribing
+          ? await jobs.runMedia(signal, work, execute, options.cover)
+          : action === 'tags' || action === 'emojis'
+              ? await jobs.text.run(signal, execute, work)
+              : await execute();
+      result = { ...output, state: 'ready' };
     } catch (error) {
       if (signal.aborted) result = { state: 'cancelled' };
       else if ((action === 'audio' || action === 'photo') && error instanceof TelegramChatUnavailable) {
@@ -535,17 +549,20 @@ export class MeditationPublisher {
           return {};
         });
       case 'video': {
-        const [ audio, photo ] = await Promise.all([ readAudio(), readImage() ]);
-        await authorize();
         signal.throwIfAborted();
         const job = jobs.start(draft._id, 'video', randomUUID(), async (dir, signal) => {
+          await authorize();
+          signal.throwIfAborted();
+          const [ audio, photo ] = await Promise.all([ readAudio(), readImage() ]);
           const { deliver, ...file } = await media.createVideo(draft._id, { audio, photo }, dir, signal, authorize);
           return { file, deliver };
-        }, undefined, undefined, {
-          draftId: draft.id,
-          onComplete: async job => {
-            await recorded;
-            await this.completeVideo(draft, job);
+        }, {
+          publisher: {
+            draftId: draft.id,
+            onComplete: async job => {
+              await recorded;
+              await this.completeVideo(draft, job);
+            },
           },
         });
         return { jobId: job.id };

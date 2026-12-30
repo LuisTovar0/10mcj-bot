@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempFolder } from '../../config/constants';
 import { VideoInputError } from '../interfaces/i-video.service';
 import { uploadLimitBytes } from '../media-limits';
 import { MediaWorkerError } from '../media-worker/client';
+import { MediaQueue, MediaQueueFull, type QueueProgress } from '../media-worker/queue';
 import { AudioDeliveryUncertain, type prepareAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
 import BotError from '../telegram-bot/bot-error';
@@ -34,7 +36,7 @@ interface Entry {
 
 export function publicError(error: unknown, action?: MiniAppJobKind | PublisherAction) {
   if (error instanceof MiniAppError || error instanceof MeditationError || error instanceof BotError ||
-      error instanceof VideoInputError || error instanceof MediaWorkerError) return error.message;
+      error instanceof VideoInputError || error instanceof MediaWorkerError || error instanceof MediaQueueFull) return error.message;
   const { code, signal, name } = (error ?? {}) as { code?: string | number; signal?: string; name?: string };
   const timeout = name === 'TimeoutError' || code === 'ETIMEDOUT';
   const interrupted = signal === 'SIGKILL' || code === 137 || code === 'ENOMEM';
@@ -61,9 +63,35 @@ export function publicError(error: unknown, action?: MiniAppJobKind | PublisherA
 export class MiniAppJobs {
   private readonly entries = new Map<string, Entry>();
   private readonly retention = 60 * 60_000;
+  private readonly media = new MediaQueue();
+  readonly text = new MediaQueue();
 
   constructor(private readonly root = join(tempFolder, 'mini-app'), private readonly now = Date.now,
               private readonly cacheBytes = 512 * 1024 * 1024) {}
+
+  // Keep the 512 MB bot from retaining every queued upload. Draft assets stay in GridFS until their turn.
+  async runMedia<T>(signal: AbortSignal, progress: QueueProgress, work: () => Promise<T>, uploads?: object) {
+    let staging: string | undefined;
+    try {
+      return await this.media.run(signal, work, progress, async () => {
+        if (!uploads) return;
+        for (const key of Object.keys(uploads)) {
+          const file = Reflect.get(uploads, key);
+          if (!(file instanceof Blob)) continue;
+          if (!staging) {
+            await mkdir(this.root, { recursive: true, mode: 0o700 });
+            staging = await mkdtemp(join(this.root, 'waiting-'));
+          }
+          const path = join(staging, randomUUID());
+          await writeFile(path, file.stream(), { signal, mode: 0o600, flag: 'wx' });
+          Reflect.set(uploads, key, await openAsBlob(path, { type: file.type }));
+        }
+      });
+    } finally {
+      if (staging) await rm(staging, { recursive: true, force: true })
+          .catch(() => console.warn('Mini App upload cleanup failed.'));
+    }
+  }
 
   private expire(entry: Entry) {
     if (entry.view.delivery === 'pending' || !this.entries.delete(entry.view.id)) return;
@@ -104,7 +132,8 @@ export class MiniAppJobs {
   }
 
   start(owner: number, kind: MiniAppJobKind, key: string, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>,
-        previewId?: string, audioBytes = uploadLimitBytes, publisher?: Entry['publisher']) {
+        options: { previewId?: string; audioBytes?: number; publisher?: Entry['publisher']; uploads?: object } = {}) {
+    const { previewId, audioBytes = uploadLimitBytes, publisher, uploads } = options;
     const existing = this.previous(owner, kind, key);
     if (existing) return existing;
     const live = [ ...this.entries.values() ].filter(e => this.live(e));
@@ -129,15 +158,23 @@ export class MiniAppJobs {
       owner, key, bytes, view, dir: join(this.root, id), controller: new AbortController(), publisher,
     };
     this.entries.set(id, entry);
-    void this.run(entry, work);
+    void this.run(entry, work, uploads);
     return view;
   }
 
-  private async run(entry: Entry, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>) {
+  private async run(entry: Entry, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>, uploads?: object) {
     const { view, dir, controller } = entry;
     try {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const { deliver, ...output } = await work(dir, controller.signal);
+      const execute = async () => {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        controller.signal.throwIfAborted();
+        return work(dir, controller.signal);
+      };
+      const {
+        deliver, ...output
+      } = view.kind === 'video' || view.kind === 'cover' || view.kind === 'meditations/suggest'
+          ? await this.runMedia(controller.signal, view, execute, uploads)
+          : await execute();
       entry.bytes = output.file ? (await stat(output.file.path)).size : 0;
       controller.signal.throwIfAborted();
       entry.output = output;

@@ -194,6 +194,7 @@ async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, u
       await svc.site.replaceImage(reviewedMeditation(body.record), mediaFile(body.photo, 'imagem'), authorize);
       return {};
     case 'meditations/suggest': {
+      await authorize();
       const tags = await svc.site.suggest(mediaFile(body.audio, 'áudio'), siteSignal);
       await authorize();
       return { tags };
@@ -257,7 +258,7 @@ async function submitJob(request: Request, svc: MiniAppServices, userId: number,
   };
   const audioBytes = body.audio instanceof Blob ? body.audio.size : undefined;
   const job = svc.jobs.start(userId, kind, key, (dir, signal) =>
-      executeJob(kind, body, userId, dir, signal, authorize, svc), previewId, audioBytes);
+      executeJob(kind, body, userId, dir, signal, authorize, svc), { previewId, audioBytes, uploads: body });
   return json(job, 202);
 }
 

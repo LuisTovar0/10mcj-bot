@@ -57,7 +57,7 @@ type PodcastCheck = {
 type Catalog = { authors: Choice[]; tags: Choice[] };
 type PublisherRequest = PublisherAction | "start" | "reset" | "details";
 type RequestPhase = "starting" | "uploading" | "cancelling";
-type ActionStatus = { kind: "running"; label: string; cancelId?: string; job?: MiniAppJob }
+type ActionStatus = { kind: "running"; label: string; cancelId?: string; job?: MiniAppJob; queuePosition?: number }
     | { kind: "message"; text: string; error?: boolean };
 const emptyEdits: PublisherEdits = { author: null, tags: [], subtitle: "", youtube: "", emojis: "" };
 const path = "publisher";
@@ -775,7 +775,7 @@ export class Publisher {
     if (!result) return;
     if (action === "video" && result.jobId) {
       const job = this.jobs.items().find(item => item.id === result.jobId);
-      if (job?.state === "running") return { kind: "running", label, job };
+      if (job?.state === "running") return { kind: "running", label, job, queuePosition: job.queuePosition };
       if (job?.delivery === "pending") return { kind: "running", label: "A enviar vídeo no Telegram" };
       if (job?.state === "ready" && job.delivery === "sent") return {
         kind: "message", text: "Vídeo enviado no Telegram.",
@@ -786,7 +786,9 @@ export class Publisher {
         return { kind: "message", text: "Vídeo pronto. Abre o Histórico para ver o ficheiro e o estado do envio." };
       }
     }
-    if (result.state === "running") return { kind: "running", label, cancelId: result.cancelId };
+    if (result.state === "running") return {
+      kind: "running", label, cancelId: result.cancelId, queuePosition: result.queuePosition,
+    };
     if (result.state === "cancelled") return { kind: "message", text: result.message || "Tarefa cancelada." };
     if (result.state === "failed" || result.state === "uncertain") {
       return { kind: "message", text: result.message || "Não foi possível concluir a tarefa.", error: true };

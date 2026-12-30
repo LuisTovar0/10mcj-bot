@@ -125,6 +125,7 @@
                 @if (canCreateCover()) {
                     @if (generating()) {
                         <app-task-progress label="A gerar imagem" [cancellable]="!!coverJob()?.cancellable"
+                                           [queuePosition]="coverJob()?.queuePosition"
                                            [disabled]="api.expired()"
                                            (cancelTask)="cancelImage()" />
                     } @else if (imageUrl()) {

@@ -18,6 +18,7 @@
                     </div>
                 } @else {
                     <app-task-progress [label]="states.running + ': ' + name()" [cancellable]="job.cancellable"
+                                       [queuePosition]="job.queuePosition"
                                        [disabled]="busy() || expired()" (cancelTask)="perform('cancel')" />
                 }
             } @else if (!inlineAudio() || job.state !== "ready") {

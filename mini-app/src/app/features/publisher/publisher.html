@@ -3,8 +3,11 @@
         @if (result.kind === "running") {
             <div class="action-progress">
                 <app-task-progress [label]="result.label" [cancellable]="!!(result.cancelId || result.job?.cancellable)"
+                                   [queuePosition]="result.queuePosition"
                                    [cancelLabel]="'Cancelar · ' + result.label" (cancelTask)="cancelAction(action)" />
-                <span role="status">{{ result.label }}</span>
+                @if (!result.queuePosition) {
+                    <span role="status">{{ result.label }}</span>
+                }
             </div>
         } @else {
             <p class="feedback" [class.error]="result.error" role="status">{{ result.text }}</p>
