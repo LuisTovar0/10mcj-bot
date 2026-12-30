@@ -226,7 +226,7 @@ docker run --rm --entrypoint codex 10mcj-bot --version
 ```
 
 Before enabling `chatgpt-web` on Fly, use a development bot and run its container with
-`--memory=512m` to match the worker limit. In Telegram, send `/pt_img_ai Uma vida de oração`
+`--memory=1g --memory-swap=1536m` to match the worker limits. In Telegram, send `/pt_img_ai Uma vida de oração`
 as the admin or an editor, select a recognizable background, and confirm the draft. Verify
 that the acknowledgement arrives promptly and the returned image includes the background,
 title, and Portuguese date.

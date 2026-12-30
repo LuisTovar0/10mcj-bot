@@ -2,6 +2,7 @@ app = "10mcj-bot"
 primary_region = "cdg"
 kill_signal = "SIGTERM"
 kill_timeout = "10s"
+swap_size_mb = 512
 
 [build]
 dockerfile = "Dockerfile"
@@ -43,5 +44,5 @@ processes = ["bot"]
 [[vm]]
 cpu_kind = "shared"
 cpus = 1
-memory = "512mb"
+memory = "1gb"
 processes = ["bot"]

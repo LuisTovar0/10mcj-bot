@@ -1,7 +1,9 @@
 # Fly.io deployment
 
 The `10mcj-bot` app runs as one always-on polling worker in Paris (`cdg`), using the
-project's `.fly-account3` account. `fly.toml` requests one shared CPU and 512 MB of RAM.
+project's `.fly-account3` account. `fly.toml` requests one shared CPU, 1 GB of RAM and
+512 MB of swap. A ten-minute Whisper transcription can exceed 512 MB with the bot
+running. Video encoding, cover generation and podcast sign-in can overlap with it.
 Keep exactly one active Machine per bot token, including local development processes.
 
 ## Container and runtime
