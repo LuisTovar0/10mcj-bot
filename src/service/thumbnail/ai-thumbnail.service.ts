@@ -23,7 +23,7 @@ interface ThumbnailRequest extends ThumbnailText {
   background(): Promise<Buffer>;
 }
 
-type ThumbnailResult = ({ status: 'ready' } & ThumbnailImage) | { status: 'failed' };
+type ThumbnailResult = ({ status: 'ready' } & ThumbnailImage) | { status: 'failed'; message: string };
 type StartResult = { status: 'started'; result: Promise<ThumbnailResult> }
     | { status: 'busy' | Exclude<ThumbnailState, 'enabled'> };
 
@@ -31,6 +31,43 @@ interface ThumbnailOptions {
   files?: string;
   temp?: string;
   timeoutMs?: number;
+}
+
+function failureMessage(error?: ThumbnailError): string {
+  if (error?.category === 'timeout') return 'A criação da capa excedeu o tempo disponível. Tenta novamente.';
+  switch (error?.reason) {
+    case 'authentication':
+    case 'access-denied':
+    case 'session-expired':
+    case 'verification-required':
+      return 'O bot perdeu o acesso ao serviço de imagens. Pede ao administrador para verificar a conta.';
+    case 'usage-limit':
+      return 'O serviço de imagens atingiu o limite de utilização. Tenta mais tarde ou escolhe uma imagem do dispositivo.';
+    case 'invalid-input-image':
+      return 'O serviço de imagens não conseguiu ler uma das fotos. Experimenta outra imagem de fundo.';
+    case 'connection':
+      return 'Não foi possível contactar o serviço de imagens. Tenta novamente mais tarde.';
+    case 'process-signaled':
+    case 'exit-137':
+      return 'O servidor interrompeu a criação da capa. Aguarda que as outras tarefas terminem e tenta novamente.';
+    case 'invalid-cli-config':
+    case 'model-unavailable':
+    case 'executable-not-found':
+    case 'executable-not-permitted':
+      return 'O serviço de imagens está mal configurado. Contacta o administrador.';
+  }
+  switch (error?.category) {
+    case 'configuration':
+    case 'setup':
+      return 'Não foi possível preparar o serviço de imagens. Contacta o administrador.';
+    case 'quality':
+      return 'Nenhuma das capas respeitou o modelo escolhido. Tenta outra disposição ou imagem de fundo.';
+    case 'review':
+    case 'artifact':
+      return 'Não foi possível validar a capa gerada. Tenta novamente ou escolhe uma imagem do dispositivo.';
+    default:
+      return 'O serviço de imagens não devolveu uma capa. Tenta novamente ou escolhe uma imagem do dispositivo.';
+  }
 }
 
 export function selectThumbnailProvider(env: NodeJS.ProcessEnv = process.env): AiThumbnailProvider {
@@ -75,6 +112,7 @@ export default class AiThumbnailService {
     const log: typeof thumbnailLog = (event, fields, level) => thumbnailLog(event, { jobId, ...fields }, level);
     let stage = 'acknowledgement';
     let image: ThumbnailImage | undefined;
+    let failure: ThumbnailError | undefined;
 
     log('job-start', { timeoutMs });
     try {
@@ -93,6 +131,7 @@ export default class AiThumbnailService {
         directory, backgroundPath, ...references, log,
       }, signal);
     } catch (error) {
+      if (error instanceof ThumbnailError) failure = error;
       log('stage-failed', {
         stage, failure: error instanceof ThumbnailError ? error.category : stage,
         reason: error instanceof ThumbnailError ? error.reason : undefined,
@@ -108,7 +147,7 @@ export default class AiThumbnailService {
       log('job-finished', { durationMs: Math.round(performance.now() - started), outcome });
     }
 
-    return image ? { status: 'ready', ...image } : { status: 'failed' };
+    return image ? { status: 'ready', ...image } : { status: 'failed', message: failureMessage(failure) };
   }
 }
 

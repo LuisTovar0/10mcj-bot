@@ -1570,8 +1570,7 @@ describe("Telegram permissions through Botgram", () => {
   });
 
   it('keeps an AI draft while busy and rechecks availability when the user retries', async () => {
-    let finish!: (result: { status: 'failed' }) => void;
-    const result = new Promise<{ status: 'failed' }>(resolve => { finish = resolve; });
+    const { promise: result, resolve: finish } = Promise.withResolvers<{ status: 'failed'; message: string }>();
     ai.start = request => {
       if (aiRequests.length) return { status: 'busy' };
       aiRequests.push(request);
@@ -1595,7 +1594,7 @@ describe("Telegram permissions through Botgram", () => {
     await press(adminId, retryCreate);
     assert.match(replies.at(-1)!, /indisponível/);
     assert.equal(aiRequests.length, 1);
-    finish({ status: 'failed' });
+    finish({ status: 'failed', message: 'Não foi possível gerar a capa.' });
     await setImmediate();
     assert.equal(quotaRepo.count(adminId, 'image'), 0);
     assert.match(notifications.at(-1)!, /Não consegui criar a capa/);

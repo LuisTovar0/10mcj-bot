@@ -9,9 +9,9 @@ import { parseSeparatorColor, type ThumbnailStyle } from '../../domain/thumbnail
 import type IVideoService from '../interfaces/i-video.service';
 import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../media-limits';
 import { readTelegramAttachment } from '../telegram-bot/attachments';
+import { videoUpload } from '../telegram-bot/commands/video-files';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
 import type MediaQuota from '../telegram-bot/media-quota';
-import { videoUpload } from '../telegram-bot/commands/video-files';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
 import {
@@ -108,7 +108,7 @@ export class MiniAppMedia {
       if (job.status !== 'started') throw new MiniAppError(409, 'A criação de capas está indisponível. Tenta novamente mais tarde.');
       const result = await job.result;
       signal.throwIfAborted();
-      if (result.status !== 'ready') throw new MiniAppError(502, 'Não consegui criar a capa com IA.');
+      if (result.status !== 'ready') throw new MiniAppError(502, result.message);
       const name = 'capa.png';
       const path = join(dir, name);
       await writeFile(path, result.png, { mode: 0o600, flag: 'wx' });

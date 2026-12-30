@@ -118,7 +118,7 @@ describe('ChatGPT browser thumbnail jobs', function () {
   });
 
   it('stops before sending when the account cannot select High effort', async () => {
-    assert.deepEqual(await job(fixture({ mode: 'locked' })), { status: 'failed' });
+    assert.equal((await job(fixture({ mode: 'locked' }))).status, 'failed');
     assert.deepEqual(submissions, []);
     await assertClean();
   });
@@ -143,9 +143,9 @@ describe('ChatGPT browser thumbnail jobs', function () {
   });
 
   it('rejects a corrupt download and a portrait image', async () => {
-    assert.deepEqual(await job(fixture({ image: png.subarray(0, 33) })), { status: 'failed' });
+    assert.equal((await job(fixture({ image: png.subarray(0, 33) }))).status, 'failed');
     await assertClean();
-    assert.deepEqual(await job(fixture({ image: createCanvas(27, 48).toBuffer('image/png') })), { status: 'failed' });
+    assert.equal((await job(fixture({ image: createCanvas(27, 48).toBuffer('image/png') }))).status, 'failed');
     await assertClean();
   });
 
@@ -161,7 +161,10 @@ describe('ChatGPT browser thumbnail jobs', function () {
       const { info, warn } = console;
       try {
         console.info = console.warn = (line: string) => { lines.push(line); };
-        assert.deepEqual(await job(fixture({ mode, status, headers })), { status: 'failed' });
+        const result = await job(fixture({ mode, status, headers }));
+        assert.equal(result.status, 'failed');
+        assert.match(result.message, /acesso/);
+        assert.ok(!result.message.includes(session));
       } finally {
         console.info = info;
         console.warn = warn;
@@ -176,7 +179,9 @@ describe('ChatGPT browser thumbnail jobs', function () {
   }
 
   it('closes Chromium when the reply times out', async () => {
-    assert.deepEqual(await job(fixture({ mode: 'hang' }), 7_000), { status: 'failed' });
+    const result = await job(fixture({ mode: 'hang' }), 7_000);
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, /tempo/);
     assert.equal(submissions.length, 1);
     assert.deepEqual(downloads, []);
     await assertClean();

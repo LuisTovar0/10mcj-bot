@@ -274,7 +274,9 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
       { png: 'green.png' }, { review: { ...good, observedSpecialTag: 'ESPECIAL' } },
       { png: 'blue.png' }, { review: { ...good, observedSpecialTag: specialTag.toUpperCase() } },
     ]);
-    assert.deepEqual(await job(service, style, specialTag), { status: 'failed' });
+    const result = await job(service, style, specialTag);
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, /modelo escolhido/);
     assert.equal((await readPasses()).length, 6);
     await assertClean();
   });
@@ -292,14 +294,14 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
 
   it('requires at least one actual sample even when the guide exists', async () => {
     await rm(join(examples, 'pt-260103.png'));
-    assert.deepEqual(await job(createService()), { status: 'failed' });
+    assert.equal((await job(createService())).status, 'failed');
     await assert.rejects(stat(join(directory, 'passes')), { code: 'ENOENT' });
     await assertClean();
   });
 
   it('fails before starting Codex if the guide is missing', async () => {
     await rm(join(examples, 'instructions.jpg'));
-    assert.deepEqual(await job(createService()), { status: 'failed' });
+    assert.equal((await job(createService())).status, 'failed');
     await assert.rejects(stat(join(directory, 'passes')), { code: 'ENOENT' });
     await assertClean();
   });
@@ -337,7 +339,7 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
       { png: 'green.png' }, { review: { ...good, layoutDefect: 'misaligned-text' } },
       { png: 'blue.png' }, { review: { ...good, layoutDefect: 'misplaced-waveform' } },
     ]);
-    assert.deepEqual(await job(createService()), { status: 'failed' });
+    assert.equal((await job(createService())).status, 'failed');
     assert.equal((await readPasses()).length, 6);
     await assertClean();
   });
@@ -358,7 +360,9 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     await writeFile(join(stale, 'call_stale.png'), png('red'));
     await setSteps([ {}, { png: 'invalid.png' }, { png: 'blue.png' }, { review: { ...good, styleMatch: 6 } } ]);
     const service = createService();
-    assert.deepEqual(await job(service), { status: 'failed' });
+    const result = await job(service);
+    assert.equal(result.status, 'failed');
+    assert.match(result.message, /validar a capa/);
     assert.equal((await readPasses()).length, 4);
     await assertClean();
   });
@@ -427,6 +431,21 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.equal(new CodexThumbnailService({ apiKey: 'mock-key' }).state, 'api-key-unsupported');
   });
 
+  for (const [ error, message ] of [
+    [ 'HTTP 401 private-fixture', /acesso/ ], [ 'HTTP 429 private-fixture', /limite/ ],
+    [ 'model not supported private-fixture', /configurado/ ],
+  ] as const) {
+    it(`explains ${ error } without sending the same request three times`, async () => {
+      await setSteps([ { error }, { png: 'green.png' }, { review: good } ]);
+      const result = await job(createService());
+      assert.equal(result.status, 'failed');
+      assert.match(result.message, message);
+      assert.doesNotMatch(result.message, /private-fixture/);
+      assert.equal((await readPasses()).length, 1);
+      await assertClean();
+    });
+  }
+
   it('logs a correlated CLI failure without copying the request or raw output', async () => {
     const privateDetail = 'private-fixture-detail';
     const step = { error: privateDetail, stderr: `HTTP 422 ${ privateDetail }`, model: 'gpt-6.2-sol' };
@@ -436,7 +455,9 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     try {
       console.info = console.warn = (line: string) => { lines.push(line); };
       const service = createService();
-      assert.deepEqual(await job(service), { status: 'failed' });
+      const result = await job(service);
+      assert.equal(result.status, 'failed');
+      assert.ok(!result.message.includes(privateDetail));
     } finally {
       console.info = info;
       console.warn = warn;

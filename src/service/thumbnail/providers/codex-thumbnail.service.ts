@@ -2,7 +2,6 @@ import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, parse } from "node:path";
 import { separatorColors } from "../../../domain/thumbnail-style";
-import { type CodexPass, CodexThumbnailCli } from "./codex-thumbnail-cli";
 import type {
   AiThumbnailProvider, ThumbnailImage, ThumbnailLog, ThumbnailProviderRequest, ThumbnailState, ThumbnailText,
 } from "../interfaces/i-ai-thumbnail.provider";
@@ -10,6 +9,7 @@ import {
   matchingSampleNumbers, readRegularFile, ThumbnailError, type ThumbnailFailure, thumbnailLog, thumbnailStylePrompt,
   thumbnailTextPrompt,
 } from "../thumbnail-job";
+import { type CodexPass, CodexThumbnailCli } from "./codex-thumbnail-cli";
 
 const maxAttempts = 3;
 // The image tool in Codex CLI 0.172.0 accepts five input files, including the background.
@@ -199,6 +199,8 @@ export default class CodexThumbnailService implements AiThumbnailProvider {
           failure = error instanceof ThumbnailError ? error.category : 'setup';
           reason = error instanceof ThumbnailError ? error.reason : undefined;
           logFailure();
+          if (reason && [ 'authentication', 'access-denied', 'usage-limit', 'invalid-cli-config',
+            'model-unavailable', 'executable-not-found', 'executable-not-permitted' ].includes(reason)) break;
         }
       }
     } catch (error) {
@@ -214,7 +216,8 @@ export default class CodexThumbnailService implements AiThumbnailProvider {
       log('codex-finished', { attempts, selectedAttempt: best?.attempt, failure, reason });
     }
 
-    return best && { png: best.png, quality: accepted ? 'accepted' : 'below-target' };
+    if (!best) throw new ThumbnailError(failure ?? 'quality', reason);
+    return { png: best.png, quality: accepted ? 'accepted' : 'below-target' };
   }
 }
 
