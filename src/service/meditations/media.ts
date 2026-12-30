@@ -35,8 +35,15 @@ async function run(command: string[], signal: AbortSignal, stdin?: Buffer) {
   const stop = () => child.kill('SIGKILL');
   signal.addEventListener('abort', stop, { once: true });
   try {
-    if (await child.exited !== 0) throw new MeditationError('media');
+    const exit = await child.exited;
     signal.throwIfAborted();
+    if (exit !== 0) {
+      const whisper = command[0] === 'whisper-cli';
+      console.warn(`[meditations] ${ command[0] } exit=${ exit } signal=${ child.signalCode ?? 'none' }`);
+      if (whisper && (child.signalCode === 'SIGKILL' || exit === 137))
+        throw new MeditationError('transcriptInterrupted');
+      throw new MeditationError(whisper ? 'transcript' : 'media');
+    }
   } finally {
     signal.removeEventListener('abort', stop);
   }
@@ -143,7 +150,7 @@ export class TagSuggestions {
   }
 
   async transcript(bytes: Buffer, signal: AbortSignal): Promise<string> {
-    if (!this.transcriptEnabled) throw new MeditationError('transcript');
+    if (!this.transcriptEnabled) throw new MeditationError('transcriptUnavailable');
     if (this.transcribing) throw new MeditationError('busy');
     this.transcribing = true;
     try {
@@ -152,13 +159,16 @@ export class TagSuggestions {
         const output = join(dir, 'transcript');
         await run([ 'ffmpeg', '-v', 'error', '-nostdin', '-protocol_whitelist', 'pipe', '-i', 'pipe:0',
           '-map', '0:a:0', '-map_metadata', '-1', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', '-fs', '120000000', wav ], signal, bytes);
-        if ((await stat(wav)).size >= 119990000) throw new MeditationError('media');
+        if ((await stat(wav)).size >= 119990000) throw new MeditationError('transcriptTooLong');
         await run([ 'whisper-cli', '-m', model, '-l', 'pt', '-t', '1', '-f', wav, '-otxt', '-of', output ], signal);
         const transcript = (await readFile(output + '.txt', 'utf8')).trim();
-        if (!transcript || transcript.length > 100_000) throw new MeditationError('transcript');
+        if (!transcript) throw new MeditationError('transcriptEmpty');
+        if (transcript.length > 100_000) throw new MeditationError('transcriptTooLong');
         return transcript;
       });
     } catch (error) {
+      if (signal.aborted && signal.reason?.name === 'TimeoutError') throw new MeditationError('transcriptTimeout');
+      signal.throwIfAborted();
       if (error instanceof MeditationError) throw error;
       throw new MeditationError('transcript');
     } finally {

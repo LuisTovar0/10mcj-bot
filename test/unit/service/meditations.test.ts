@@ -2,13 +2,14 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { describe, it } from 'mocha';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOptions, selectedTags,
+  cleanAudio, mediaDirectory, normalizeMeditationUpload, selectedEmojiOptions, selectedTags, TagSuggestions,
 } from '../../../src/service/meditations/media';
 import { displayDate, lisbonDay, parseDate } from '../../../src/service/meditations/meditation';
-import { formValues, Session } from '../../../src/service/meditations/session';
 import { emojiCount, publisherTexts } from '../../../src/service/meditations/publisher-text';
+import { formValues, Session } from '../../../src/service/meditations/session';
 import { detailAudio, MeditationSite, readMeditationAssets } from '../../../src/service/meditations/site';
 import { textPages } from '../../../src/service/telegram-bot/commands/meditation.commands';
 
@@ -161,6 +162,29 @@ describe('Portuguese meditation tools', () => {
     assert.equal(probe.streams[0].bit_rate, '96000');
     assert.equal(probe.format.tags, undefined);
     assert.ok(!data.includes('private-fixture'));
+  });
+
+  it('distinguishes an interrupted Whisper process from empty speech and releases the slot', async () => {
+    const audio = execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=200',
+      '-t', '0.1', '-f', 'mp3', 'pipe:1' ]);
+    await mediaDirectory(async dir => {
+      const originalPath = process.env.PATH;
+      const cli = join(dir, 'whisper-cli');
+      const suggestions = Object.assign(new TagSuggestions({}), { transcriptEnabled: true });
+      const transcribe = () => suggestions.transcript(audio, AbortSignal.timeout(10_000));
+      try {
+        process.env.PATH = dir + ':' + originalPath;
+        await writeFile(cli, '#!/bin/sh\nexit 137\n', { mode: 0o700 });
+        await assert.rejects(transcribe, { kind: 'transcriptInterrupted' });
+        const output = '#!/usr/bin/env bun\nawait Bun.write(process.argv.at(-1) + ".txt", ';
+        await writeFile(cli, output + '" ");');
+        await assert.rejects(transcribe, { kind: 'transcriptEmpty' });
+        await writeFile(cli, output + '"Texto");');
+        assert.equal(await transcribe(), 'Texto');
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    });
   });
 
   const uploadedAudioFormats = [
