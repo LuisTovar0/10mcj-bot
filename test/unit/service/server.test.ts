@@ -576,7 +576,9 @@ describe("[Unit] HTTP server", () => {
       await page.locator('mat-chip-row').getByText('Oração', { exact: true }).click();
       await removePrayer.waitFor({ state: 'detached' });
       await tags.click();
-      await prayer.waitFor();
+      // Material resets the active option on the first render after reopening the panel.
+      // Wait for the option to be stable without selecting it before testing keyboard selection.
+      await prayer.click({ trial: true });
       await tags.press('ArrowDown');
       await tags.press('Enter');
       await removePrayer.waitFor();
