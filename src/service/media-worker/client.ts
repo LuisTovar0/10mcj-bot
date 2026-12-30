@@ -6,6 +6,7 @@ import { type Choice, MeditationError } from '../meditations/meditation';
 import type { ThumbnailResult } from '../thumbnail/ai-thumbnail.service';
 import type { ThumbnailText } from '../thumbnail/interfaces/i-ai-thumbnail.provider';
 import { maxPhotoBytes, pngSignature } from '../thumbnail/thumbnail-job';
+import { progressHeader, workerResult } from './progress';
 
 export type CoverDetails = ThumbnailText & { style: ThumbnailStyle };
 export const maxVideoBytes = 50 * 1024 * 1024;
@@ -41,10 +42,10 @@ export class MediaWorkerClient implements IVideoService {
     signal.throwIfAborted();
     try {
       // One request owns the job for its entire lifetime. Never replay a generation or run it on the small bot.
-      const response = await fetch(`${ this.origin }/v1/${ action }`, {
+      const response = await workerResult(await fetch(`${ this.origin }/v1/${ action }`, {
         method: 'POST', body, signal: AbortSignal.any([ signal, AbortSignal.timeout(mediaDeadline) ]),
-        headers: { authorization: `Bearer ${ this.token }` }, redirect: 'error', timeout: false,
-      });
+        headers: { authorization: `Bearer ${ this.token }`, [progressHeader]: '1' }, redirect: 'error', timeout: false,
+      }));
       if (response.ok) return response;
       if (response.status === 422) {
         const error = await response.json() as { kind?: MeditationError['kind']; input?: string; message?: string };

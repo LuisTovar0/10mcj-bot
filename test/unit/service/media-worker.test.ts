@@ -8,6 +8,7 @@ import { VideoInputError } from '../../../src/service/interfaces/i-video.service
 import {
   configuredMediaWorker, type MediaWorkerClient, MediaWorkerError,
 } from '../../../src/service/media-worker/client';
+import { keepWorkerAlive, progressHeader, workerResult } from '../../../src/service/media-worker/progress';
 import { MediaQueue, MediaQueueFull, type QueueProgress } from '../../../src/service/media-worker/queue';
 import { serveMediaWorker } from '../../../src/service/media-worker/server';
 import { TagSuggestions } from '../../../src/service/meditations/media';
@@ -99,6 +100,52 @@ describe('Private media worker', function () {
     assert.equal(other.status, 404);
     const denied = new TagSuggestions({ ...env, MEDIA_WORKER_TOKEN: 'a'.repeat(64) });
     await assert.rejects(denied.transcript(audio, signal), MediaWorkerError);
+  });
+
+  it('sends heartbeats over HTTP before the job completes and preserves the exact video bytes', async () => {
+    const job = Promise.withResolvers<Response>();
+    const delayed = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: () => keepWorkerAlive(job.promise, 20),
+    });
+    try {
+      const response = await fetch(delayed.url, { signal: AbortSignal.timeout(2000) });
+      assert.equal(response.headers.get(progressHeader), '1');
+      const reader = response.body!.getReader();
+      for (let i = 0; i < 2; i++) {
+        const tick = await reader.read();
+        assert.match(Buffer.from(tick.value!).toString(), /^ +$/);
+      }
+      reader.releaseLock();
+      const bytes = Buffer.concat([ Buffer.from([ 10, 32, 0, 255 ]), randomBytes(256 * 1024) ]);
+      job.resolve(new Response(bytes, { headers: {
+        'content-type': 'video/mp4', 'content-length': String(bytes.length), 'x-video-seconds': '90',
+      } }));
+      const result = await workerResult(response);
+      assert.equal(result.headers.get('x-video-seconds'), '90');
+      assert.equal(result.headers.get('content-length'), String(bytes.length));
+      assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+    } finally {
+      job.resolve(new Response(null, { status: 500 }));
+      await delayed.stop(true);
+    }
+  });
+
+  it('preserves fast responses and handles fragmented error metadata without leaking progress bytes', async () => {
+    const fast = Response.json({ transcript: 'paz' });
+    assert.equal(await keepWorkerAlive(Promise.resolve(fast)), fast);
+    assert.equal(await workerResult(fast), fast);
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        for (const part of [ '   {"stat', 'us":422,"headers":[]}\n{"kind":"tran', 'scriptEmpty"}' ])
+          controller.enqueue(Buffer.from(part));
+        controller.close();
+      },
+    }), { headers: { [progressHeader]: '1' } });
+    const result = await workerResult(response);
+    assert.equal(result.status, 422);
+    assert.deepEqual(await result.json(), { kind: 'transcriptEmpty' });
+    await assert.rejects(workerResult(new Response('   ', { headers: { [progressHeader]: '1' } })));
   });
 
   it('limits the worker to one media job and one text job, including requests from independent clients', async () => {

@@ -28,8 +28,8 @@ soft_limit = 6
 hard_limit = 8
 
 [http_service.http_options]
-# A transcription can run for 25 minutes without writing response bytes.
-idle_timeout = 1800
+# The worker sends progress every four minutes during longer jobs.
+idle_timeout = 900
 
 [[http_service.checks]]
 method = "GET"

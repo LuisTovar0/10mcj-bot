@@ -12,6 +12,7 @@ import { invalid, maxUploadBytes, mediaFile, readInput, stringField } from '../t
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
 import { type CoverDetails, mediaDeadline } from './client';
+import { keepWorkerAlive, progressHeader } from './progress';
 import { maxMediaRequests, MediaQueue } from './queue';
 
 interface Services {
@@ -127,21 +128,19 @@ export function serveMediaWorker(services: Services, token: string, port: number
       const queue = action === 'tags' || action === 'emojis' ? text : media;
       active++;
       const started = Date.now();
-      try {
-        // Enforce limits here too, including direct requests and jobs draining after a disconnect.
-        // Do not decode uploads or start the processing timeout while waiting.
-        return await queue.run(request.signal, () => processMedia(action, request, services));
-      } catch (error) {
+      // Do not decode uploads or start the processing timeout while waiting.
+      const job = queue.run(request.signal, () => processMedia(action, request, services)).catch(error => {
         if (error instanceof MiniAppError || error instanceof SyntaxError) return new Response(null, { status: 400 });
         if (error instanceof MeditationError) return Response.json({ kind: error.kind }, { status: 422 });
         if (error instanceof VideoInputError)
           return Response.json({ input: error.input, message: error.message }, { status: 422 });
         console.warn(`[media-worker] action=${ action } failure=${ request.signal.aborted ? 'disconnected' : 'unexpected' }`);
         return new Response(null, { status: 500 });
-      } finally {
+      }).finally(() => {
         active--;
         console.log(`[media-worker] action=${ action } durationMs=${ Date.now() - started } active=${ active }`);
-      }
+      });
+      return request.headers.get(progressHeader) === '1' ? keepWorkerAlive(job) : job;
     },
   });
 }
