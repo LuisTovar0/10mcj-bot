@@ -1,8 +1,8 @@
 # Docker
 
 The production image is built from the repository's `Dockerfile`. Docker Compose uses its development
-stage and adds a local MongoDB database. Fly.io uses the same Dockerfile for its
-production worker. The bot polls Telegram, so run only one active container per bot token.
+stage and adds a local MongoDB database. Fly.io uses the same Dockerfile for the polling bot
+and a separate private media worker. Run only one active polling container per bot token.
 
 ## Local development with Docker Compose
 
@@ -146,8 +146,10 @@ The bot's MongoDB data remains in the external database.
 
 The repository's Fly configuration builds the same Dockerfile. GitHub Actions deploys changes to
 `main` after typechecking and unit tests pass. Configure `BOT_TOKEN`, `ADMIN_CHAT_ID`, and
-`MONGODB_URL` as Fly secrets. The worker listens on port `15000`, and the readiness check uses
-`/health`. Deployment and account-specific checks are documented in the [Fly deployment guide](deployment.md).
+`MONGODB_URL` as Fly secrets on the bot. The always-on bot forwards transcription, video rendering,
+AI covers and text suggestions to an authenticated Flycast worker. Local runs process these tasks
+in the bot unless `MEDIA_WORKER_URL` and `MEDIA_WORKER_TOKEN` are configured. See the
+[Fly deployment guide](deployment.md) for private networking, secret placement and readiness checks.
 
 ## Configuration
 
@@ -226,7 +228,8 @@ docker run --rm --entrypoint codex 10mcj-bot --version
 ```
 
 Before enabling `chatgpt-web` on Fly, use a development bot and run its container with
-`--memory=1g --memory-swap=1536m` to match the worker limits. In Telegram, send `/pt_img_ai Uma vida de oração`
+`--cpus=2 --memory=2g --memory-swap=2g` to match the media worker limits. In Telegram, send
+`/pt_img_ai Uma vida de oração`
 as the admin or an editor, select a recognizable background, and confirm the draft. Verify
 that the acknowledgement arrives promptly and the returned image includes the background,
 title, and Portuguese date.
