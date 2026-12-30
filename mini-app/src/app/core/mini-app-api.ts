@@ -74,10 +74,24 @@ export class MiniAppApi {
       if (detail instanceof Blob && detail.type.includes("application/json")) {
         try { detail = JSON.parse(await detail.text()); } catch { detail = undefined; }
       }
-      throw new MiniAppApiError(error.status, error.status === 0
-          ? "Não foi possível contactar o bot. Verifica a ligação à internet."
-          : typeof detail?.error === "string" ? detail.error
-              : error.status === 413 ? "Os dados excedem o limite do pedido." : "Não foi possível concluir o pedido.");
+      const message = typeof detail?.error === "string" ? detail.error : this.httpMessage(error.status);
+      throw new MiniAppApiError(error.status, message);
+    }
+  }
+
+  private httpMessage(status: number) {
+    switch (status) {
+      case 0:
+        return "Não foi possível contactar o bot. Verifica a ligação à internet.";
+      case 413:
+        return "Os dados excedem o limite do pedido.";
+      case 502:
+      case 503:
+        return "O bot está temporariamente indisponível. Verifica o estado da tarefa antes de repetir.";
+      case 504:
+        return "O bot demorou a responder. Verifica o estado da tarefa antes de repetir.";
+      default:
+        return "Não foi possível concluir o pedido.";
     }
   }
 }

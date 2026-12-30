@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../../../src/service/media-limits';
+import { MeditationError } from '../../../src/service/meditations/meditation';
+import { TelegramChatUnavailable, TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
 import { createMiniAppRoutes } from '../../../src/service/telegram-mini-app/api';
 import type { MiniAppJob } from '../../../src/service/telegram-mini-app/contracts';
 import { maxUploadBytes } from '../../../src/service/telegram-mini-app/input';
-import { MiniAppJobs } from '../../../src/service/telegram-mini-app/jobs';
-import { MeditationError } from '../../../src/service/meditations/meditation';
-import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../../../src/service/media-limits';
-import { TelegramChatUnavailable, TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
+import { MiniAppJobs, publicError } from '../../../src/service/telegram-mini-app/jobs';
 import { launchData, miniAppFixture, testEditor, testRecord } from '../../support/mini-app';
 
 describe('[Unit] Mini App workflow API', () => {
@@ -242,6 +242,32 @@ describe('[Unit] Mini App workflow API', () => {
     assert.equal(entry.view.state, 'failed');
     assert.equal(entry.view.artifact, undefined);
     assert.equal(fixture.sends.length, 0);
+  });
+
+  it('distinguishes video interruption, timeout and missing tools without exposing subprocess details', async () => {
+    const secret = 'private-input-and-command';
+    const warnings: string[] = [];
+    const warn = console.warn;
+    try {
+      console.warn = line => warnings.push(line);
+      for (const [ error, message ] of [
+        [ Object.assign(new Error(secret), { signal: 'SIGKILL' }), /interrompeu a criação do vídeo/ ],
+        [ new DOMException(secret, 'TimeoutError'), /20 minutos/ ],
+        [ Object.assign(new Error(secret), { code: 'ENOENT' }), /ferramenta/ ],
+        [ new Error(secret), /criar o vídeo/ ],
+      ] as const) {
+        const { id } = fixture.services.jobs.start(testEditor, 'video', randomUUID(), async () => { throw error; });
+        const failed = await job(id);
+        assert.equal(failed.state, 'failed');
+        assert.match(failed.error!, message);
+        assert.ok(!failed.error!.includes(secret));
+      }
+      assert.match(publicError(new Error(secret), 'transcript'), /transcrição/);
+      assert.match(publicError(new Error(secret), 'image'), /capa/);
+      assert.ok(warnings.every(line => !line.includes(secret)));
+    } finally {
+      console.warn = warn;
+    }
   });
 
   it('retries the private copy of the same video once even when requests arrive together', async () => {

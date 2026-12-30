@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempFolder } from '../../config/constants';
-import { uploadLimitBytes } from '../media-limits';
-import { MeditationError } from '../meditations/meditation';
 import { VideoInputError } from '../interfaces/i-video.service';
+import { uploadLimitBytes } from '../media-limits';
+import { AudioDeliveryUncertain, type prepareAudio } from '../meditation-workflows/audio';
+import { MeditationError } from '../meditations/meditation';
 import BotError from '../telegram-bot/bot-error';
 import { TelegramChatUnavailable, TelegramRejection } from '../telegram-bot/telegram-rejection';
-import type { MiniAppJob, MiniAppJobKind } from './contracts';
+import type { MiniAppJob, MiniAppJobKind, PublisherAction } from './contracts';
 import { MiniAppError } from './mini-app-error';
-import { AudioDeliveryUncertain, type prepareAudio } from '../meditation-workflows/audio';
 
 export interface JobOutput {
   file?: { path: string; name: string; type: string };
@@ -31,9 +31,29 @@ interface Entry {
   publisher?: { draftId: string; onComplete: (job: MiniAppJob) => Promise<void> };
 }
 
-export function publicError(error: unknown) {
+export function publicError(error: unknown, action?: MiniAppJobKind | PublisherAction) {
   if (error instanceof MiniAppError || error instanceof MeditationError || error instanceof BotError ||
       error instanceof VideoInputError) return error.message;
+  const { code, signal, name } = (error ?? {}) as { code?: string | number; signal?: string; name?: string };
+  const timeout = name === 'TimeoutError' || code === 'ETIMEDOUT';
+  const interrupted = signal === 'SIGKILL' || code === 137 || code === 'ENOMEM';
+  // Subprocess and provider errors can contain private paths, form fields or credentials.
+  const reason = timeout ? 'timeout' : interrupted ? 'interrupted' :
+      code === 'ENOSPC' || code === 'ENOENT' || Number.isInteger(code) ? code : 'unexpected';
+  console.warn(`[mini-app] action=${ action ?? 'request' } failure=${ reason }`);
+  if (code === 'ENOSPC') return 'O servidor ficou sem espaço temporário. Tenta novamente mais tarde.';
+  if (action === 'video') {
+    if (timeout) return 'O vídeo demorou mais de 20 minutos a criar. Tenta novamente com um áudio mais curto.';
+    if (interrupted) return 'O servidor interrompeu a criação do vídeo. Aguarda que as outras tarefas terminem e tenta novamente.';
+    if (code === 'ENOENT') return 'Falta um ficheiro ou ferramenta para criar o vídeo. Contacta o administrador.';
+    return 'Não foi possível criar o vídeo a partir do áudio e da imagem. Tenta novamente mais tarde.';
+  }
+  if (action === 'image' || action === 'cover')
+    return timeout ? 'A criação da capa excedeu o tempo disponível. Tenta novamente.'
+        : 'Não foi possível preparar a capa. Tenta novamente ou escolhe uma imagem do dispositivo.';
+  if (action === 'transcript') return new MeditationError(timeout ? 'transcriptTimeout' : 'transcript').message;
+  if (action === 'podcast') return 'Não foi possível contactar a plataforma de podcast. Verifica a disponibilidade da data.';
+  if (timeout) return 'O pedido excedeu o tempo disponível. Tenta novamente mais tarde.';
   return 'Não foi possível concluir a tarefa.';
 }
 
@@ -134,7 +154,7 @@ export class MiniAppJobs {
         view.error = 'Não foi possível confirmar o envio. Verifica o destino antes de repetir.';
       } else {
         view.state = 'failed';
-        view.error = publicError(error);
+        view.error = publicError(error, view.kind);
       }
     } finally {
       view.cancellable = false;

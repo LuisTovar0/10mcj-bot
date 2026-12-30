@@ -1,21 +1,21 @@
 import { randomUUID } from 'node:crypto';
+import { AudioDeliveryUncertain, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import type { CoverInput } from '../mini-app-media/media';
 import { normalizePhoto } from '../mini-app-media/photo';
-import { AudioDeliveryUncertain, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import { TelegramChatUnavailable, TelegramRejection } from '../telegram-bot/telegram-rejection';
 import type { MiniAppServices } from '../telegram-mini-app/api';
-import { publisherConflict } from '../telegram-mini-app/contracts';
 import type {
-  CmsSelection, PublisherAction, PublisherCapabilities, PublisherDraft, PublisherEdits, PublisherResult, MiniAppJob,
+  CmsSelection, MiniAppJob, PublisherAction, PublisherCapabilities, PublisherDraft, PublisherEdits, PublisherResult,
 } from '../telegram-mini-app/contracts';
+import { publisherConflict } from '../telegram-mini-app/contracts';
 import { publicError } from '../telegram-mini-app/jobs';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
-import { compareCms, fileHash, type CmsDraft } from './cms';
+import { type CmsDraft, compareCms, fileHash } from './cms';
 import { mediaDirectory, normalizeMeditationUpload } from './media';
 import { MeditationError } from './meditation';
-import { podcastSchedule, type PodcastProvider } from './podcast';
-import { emojiCount, publisherTexts, youtubeLink } from './publisher-text';
+import { type PodcastProvider, podcastSchedule } from './podcast';
 import { publisherActions, PublisherStore, type StoredDraft } from './publisher-store';
+import { emojiCount, publisherTexts, youtubeLink } from './publisher-text';
 import type { MeditationWorkflows } from './workflows';
 
 const publications = new Set<PublisherAction>([ 'cms', 'podcast', 'telegram' ]);
@@ -26,6 +26,13 @@ function unconfirmedDelivery(action: PublisherAction) {
   if (action !== 'audio' && action !== 'photo') return 'Não foi possível confirmar a publicação. Verifica o destino.';
   const file = action === 'audio' ? 'do MP3' : 'da imagem';
   return `Não foi possível confirmar o envio ${ file }. Verifica a tua conversa privada antes de repetir.`;
+}
+
+function interruptedTask(action: PublisherAction) {
+  if (action === 'transcript') return 'A transcrição foi interrompida. Volta a gerar a transcrição.';
+  if (action === 'image') return 'A criação da capa foi interrompida. Volta a gerar a imagem ou escolhe uma do dispositivo.';
+  if (action === 'video') return 'A criação ou o envio do vídeo foi interrompido. Verifica a conversa no Telegram antes de repetir.';
+  return 'A tarefa foi interrompida. Podes tentar novamente.';
 }
 
 type Authorize = () => Promise<void>;
@@ -98,7 +105,7 @@ export class MeditationPublisher {
       visible[action] = interrupted && deliveries.has(action)
           ? { state: 'uncertain', message: unconfirmedDelivery(action) }
           : interrupted || lostVideo
-              ? { state: 'failed', message: 'A tarefa foi interrompida. Podes tentar novamente.' }
+              ? { state: 'failed', message: interruptedTask(action) }
               : { ...status, cancelId: status.state === 'running' ? task?.cancelId : undefined };
     }
     return { ...fields, actions: visible };
@@ -434,7 +441,7 @@ export class MeditationPublisher {
         result = { state: 'failed', message: `Inicia uma conversa com o bot no Telegram e volta a enviar ${ file }.` };
       } else if (error instanceof AudioDeliveryUncertain || error instanceof MeditationError && error.kind === 'uncertain') {
         result = { state: 'uncertain', message: unconfirmedDelivery(action) };
-      } else result = { state: 'failed', message: publicError(error) };
+      } else result = { state: 'failed', message: publicError(error, action) };
     }
     work.cancelId = undefined;
     try {

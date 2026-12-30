@@ -54,7 +54,7 @@ export default class FfmpegService implements IVideoService {
         seconds = await duration(track, 'a:0', signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (error.code === 'ENOENT') throw error;
+        if (error.code === 'ENOENT' || error.signal || error.code === 137) throw error;
         throw new VideoInputError('audio', 'Não consegui ler o áudio. Envia outro ficheiro de áudio.');
       }
       if (seconds >= videoAudioLimitSeconds) throw new VideoInputError('audio', videoAudioTooLong);
@@ -70,7 +70,7 @@ export default class FfmpegService implements IVideoService {
           '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', still ], signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (error.code === 'ENOENT') throw error;
+        if (error.code === 'ENOENT' || error.signal || error.code === 137) throw error;
         throw new VideoInputError('photo', 'Não consegui ler a foto. Envia outra foto.');
       }
 
