@@ -56,7 +56,7 @@ export class MiniAppJobs {
       this.update(item);
       this.retries.delete(identity);
       this.notice.set("");
-      if (!options?.stayOnPage && visit === this.navigation.visit) this.navigation.open("resultados");
+      if (!options?.stayOnPage && visit === this.navigation.visit) this.navigation.open("historico");
       return item;
     } catch (error) {
       if (error instanceof MiniAppApiError && error.status > 0 && error.status < 500) this.retries.delete(identity);

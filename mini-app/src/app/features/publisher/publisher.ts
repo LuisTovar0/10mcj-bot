@@ -8,12 +8,12 @@ import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { MatSnackBar } from "@angular/material/snack-bar";
 import { MatTooltipModule } from "@angular/material/tooltip";
+import type {
+  Choice, CmsField, CmsReview, MiniAppJob, PublisherAction, PublisherCapabilities, PublisherDraft, PublisherEdits,
+} from "@mini-app/contracts";
 import {
   emojiCount, photoUploadHint, publisherConflict, publisherInfoUrl, publisherTexts, uploadLimitMb,
   videoAudioLimitMinutes, youtubeLink,
-} from "@mini-app/contracts";
-import type {
-  Choice, CmsField, CmsReview, MiniAppJob, PublisherAction, PublisherCapabilities, PublisherDraft, PublisherEdits,
 } from "@mini-app/contracts";
 
 import { selectedFile, tomorrowInLisbon } from "../../core/form-files";
@@ -794,5 +794,5 @@ export class Publisher {
     return this.jobs.items().some(job => job.id === id && (job.state === "running" || job.delivery === "pending"));
   }
 
-  protected results(): void { this.navigation.open("resultados"); }
+  protected results(): void { this.navigation.open("historico"); }
 }

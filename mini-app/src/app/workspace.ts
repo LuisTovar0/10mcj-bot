@@ -6,7 +6,7 @@ import { MatMenuModule } from "@angular/material/menu";
 import type { MeditationOperation, MiniAppView } from "./core/mini-app-navigation";
 import { MiniAppNavigation } from "./core/mini-app-navigation";
 import { MiniAppSession } from "./core/mini-app-session";
-import { Results } from "./features/jobs/results";
+import { History } from "./features/jobs/history.component";
 import { CoverForm, VideoForm } from "./features/media/media-forms";
 import { MeditationComposer } from "./features/meditation-composer/meditation-composer";
 import { Publisher } from "./features/publisher/publisher";
@@ -19,7 +19,7 @@ type MainMenuOption =
 
 @Component({
   selector: "app-workspace",
-  imports: [ MatButtonModule, MatMenuModule, MeditationComposer, CoverForm, VideoForm, MeditationsSite, Publisher, Results ],
+  imports: [ MatButtonModule, MatMenuModule, MeditationComposer, CoverForm, VideoForm, MeditationsSite, Publisher, History ],
   template: `
     @if (selected()) {
       <div class="actions">
@@ -30,6 +30,11 @@ type MainMenuOption =
       </div>
     }
     <h1 id="tool-heading" tabindex="-1" #viewHeading>{{ selected()?.label ?? "Ferramentas" }}</h1>
+    @let composing = selected()?.id === "preparar";
+    @defer (when composing) {
+      <app-meditation-composer [visible]="composing" [canPreviewAudio]="!!capabilities()?.previewAudio"
+                               [channel]="channel()" />
+    }
     @if (sessionData()?.publisher; as publisher) {
       @defer (when selected()?.id === "publisher") {
         <app-publisher [hidden]="selected()?.id !== 'publisher'" [capabilities]="publisher"
@@ -37,15 +42,7 @@ type MainMenuOption =
       }
     }
     @switch (selected()?.id) {
-      @case ("textos") {
-        @defer (on immediate) {
-          <app-meditation-composer />
-        }
-      }
-      @case ("audio") {
-        @defer (on immediate) {
-          <app-meditation-composer [audioMode]="true" />
-        }
+      @case ("preparar") {
       }
       @case ("capa") {
         @defer (on immediate) {
@@ -57,9 +54,9 @@ type MainMenuOption =
           <app-video />
         }
       }
-      @case ("resultados") {
+      @case ("historico") {
         @defer (on immediate) {
-          <app-results [channel]="capabilities()?.publishChannel ? sessionData()?.channel : undefined" />
+          <app-history [channel]="channel()" />
         }
       }
       @case ("publisher") {
@@ -104,12 +101,10 @@ export class Workspace {
     return state.kind === "ready" ? state.data : undefined;
   });
   protected readonly capabilities = computed(() => this.sessionData()?.capabilities);
+  protected readonly channel = computed(() => this.capabilities()?.publishChannel ? this.sessionData()?.channel : undefined);
   protected readonly options = computed(() => {
     const caps = this.capabilities();
-    const options: MainMenuOption[] = [
-      { id: "textos", label: "Preparar textos" },
-    ];
-    if (caps?.previewAudio) options.push({ id: "audio", label: "Preparar áudio" });
+    const options: MainMenuOption[] = [];
     const actions: MeditationOption[] = [];
     if (this.sessionData()?.publisher) actions.push({ id: "publisher", label: "Publicar meditação" });
     if (caps?.meditations) {
@@ -122,7 +117,8 @@ export class Workspace {
     });
     if (caps?.createCover) options.push({ id: "capa", label: "Criar capa com IA" });
     if (caps?.createVideo) options.push({ id: "video", label: "Criar vídeo" });
-    options.push({ id: "resultados", label: "Resultados" });
+    options.push({ id: "historico", label: "Histórico" });
+    options.push({ id: "preparar", label: "Preparar mensagens" });
     return options;
   });
   protected readonly selectedMeditation = computed(() => {
@@ -135,7 +131,8 @@ export class Workspace {
 
   constructor() {
     const requested = new URLSearchParams(location.search).get("view");
-    const view = requested === "publicar" ? "publisher" : requested;
+    const view = requested === "textos" || requested === "audio" ? "preparar" :
+        requested === "publicar" ? "publisher" : requested;
     for (const option of this.options()) {
       const target = option.id === "site" ? option.actions.find(action => action.id === view)?.id :
           option.id === view ? option.id : undefined;

@@ -212,11 +212,11 @@ describe("[Unit] HTTP server", () => {
       const memberMenu = memberPage.getByRole('navigation', { name: 'Ferramentas' });
       await memberMenu.waitFor();
       assert.deepEqual((await memberMenu.getByRole('button').allTextContents()).map(label => label.trim()), [
-        'Preparar textos', 'Preparar áudio', 'Resultados',
+        'Preparar mensagens', 'Resultados',
       ]);
       assert.equal(memberPage.url(), appUrl + '/audio' + memberLaunch);
       assert.equal(await memberPage.getByRole("banner").innerText(), "10 Minutos com Jesus");
-      const themedColors = await memberMenu.getByRole("button", { name: "Preparar textos" }).evaluate(button => {
+      const themedColors = await memberMenu.getByRole("button", { name: "Preparar mensagens" }).evaluate(button => {
         const root = document.documentElement;
         root.style.setProperty("--tg-theme-bg-color", "#232838");
         root.style.setProperty("--tg-theme-text-color", "#f0eaf7");
@@ -241,6 +241,55 @@ describe("[Unit] HTTP server", () => {
           scheme: "dark", background: "rgb(8, 30, 35)", text: "rgb(239, 251, 252)", button: "rgb(3, 194, 220)",
         },
       });
+      const { execFileSync } = await import('node:child_process');
+      const audioFile = {
+        name: 'meditacao.mp3', mimeType: 'audio/mpeg',
+        buffer: execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250',
+          '-t', '12', '-f', 'mp3', 'pipe:1' ]),
+      };
+      const meditation = "https://youtu.be/abcd1234\n\n*Bom dia*\n_Descrição_";
+      const memberButton = (name: string) => memberPage.getByRole('button', { name, exact: true });
+      const openPreview = async (view: string) => {
+        await memberPage.goto(appUrl + '?view=' + view + memberLaunch);
+        await memberPage.getByRole('heading', { name: 'Preparar mensagens', exact: true }).waitFor();
+        await memberButton('Colar texto completo').click();
+        await memberPage.getByLabel('Texto da meditação').fill(meditation);
+        await memberButton('Pré-visualizar').click();
+        await memberPage.getByRole('region', { name: 'Pré-visualização para Telegram' }).waitFor();
+      };
+      await openPreview('audio');
+      const memberAudioSection = memberPage.getByRole('region', { name: 'Áudio para o Telegram' });
+      await memberAudioSection.getByRole('button', { name: 'Adicionar áudio' }).click();
+      const memberAudio = memberAudioSection.getByLabel('Ficheiro MP3');
+      assert.equal(await memberAudio.getAttribute('accept'), '.mp3,audio/mpeg');
+      await memberAudio.setInputFiles({ ...audioFile, buffer: Buffer.alloc(0) });
+      assert.ok(await memberButton('Enviar áudio com legenda').isDisabled());
+      await memberAudio.setInputFiles({ ...audioFile, buffer: Buffer.from('not an MP3') });
+      await memberButton('Enviar áudio com legenda').click();
+      await memberPage.getByRole('alert').getByText(/Escolhe um ficheiro MP3 válido/).waitFor();
+      await memberButton('Substituir áudio').click();
+      await memberAudio.setInputFiles(audioFile);
+      await memberButton('Enviar áudio com legenda').click();
+      await memberPage.locator('audio').waitFor();
+      assert.equal(await memberButton('Publicar no canal').count(), 0);
+      await memberButton('Substituir áudio').click();
+      await memberButton('Cancelar').click();
+      await memberPage.locator('audio').waitFor();
+      assert.ok(await memberButton('Substituir áudio').evaluate(element => element === document.activeElement));
+      await memberButton('Editar texto').click();
+      assert.equal(await memberPage.getByLabel('Título', { exact: true }).inputValue(), 'Bom dia');
+      await memberButton('Pré-visualizar').click();
+      await memberButton('Adicionar áudio').waitFor();
+      assert.equal(await memberPage.locator('audio').count(), 0);
+      await memberPage.route('**/mini-app/api/session', async route => {
+        const response = await route.fetch();
+        const session = await response.json();
+        session.capabilities.previewAudio = false;
+        await route.fulfill({ response, json: session });
+      });
+      await openPreview('textos');
+      assert.equal(await memberButton('Adicionar áudio').count(), 0);
+      assert.ok(await memberButton('Copiar Markdown').isVisible());
       await memberPage.close();
 
       const launch = signedLaunch();
@@ -263,12 +312,6 @@ describe("[Unit] HTTP server", () => {
       page.on('console', message => {
         if (message.text().includes('Publicação áudio')) loggedLabels.push(message.text());
       });
-      const { execFileSync } = await import('node:child_process');
-      const audioFile = {
-        name: 'meditacao.mp3', mimeType: 'audio/mpeg',
-        buffer: execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250',
-          '-t', '12', '-f', 'mp3', 'pipe:1' ]),
-      };
       const button = (name: string) => page.getByRole('button', { name, exact: true });
       const heading = (name: string) => page.getByRole('heading', { name, exact: true, level: 1 });
       const menu = page.getByRole('navigation', { name: 'Ferramentas' });
@@ -300,24 +343,23 @@ describe("[Unit] HTTP server", () => {
         await article.locator(media).waitFor();
         assert.match((await article.getByRole('link', { name: /^Descarregar/ }).getAttribute('href')) ?? '', /^blob:/);
       };
-      const meditation = "https://youtu.be/abcd1234\n\n*Bom dia*\n_Descrição_";
       await menu.waitFor();
       assert.deepEqual((await menu.getByRole('button').allTextContents()).map(label => label.trim()), [
-        'Preparar textos', 'Preparar áudio', 'Meditações do site', 'Criar capa com IA', 'Criar vídeo', 'Resultados',
+        'Preparar mensagens', 'Meditações do site', 'Criar capa com IA', 'Criar vídeo', 'Resultados',
       ]);
-      await openTool('Preparar textos');
+      await openTool('Preparar mensagens');
       await button('Colar texto completo').click();
       await page.getByLabel("Texto da meditação").fill(meditation);
       await button('Preencher campos com este texto').click();
       assert.equal(await page.getByLabel('Ligação do YouTube').inputValue(), 'https://youtu.be/abcd1234');
       assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), 'Bom dia');
       assert.equal(await page.getByLabel('Subtítulo (opcional)').inputValue(), 'Descrição');
-      await page.getByRole("button", { name: "Preparar textos" }).click();
+      await button('Pré-visualizar').click();
       const preview = page.getByRole("region", { name: "Pré-visualização para Telegram" });
       await preview.waitFor();
       assert.equal(await preview.locator("strong").textContent(), "Bom dia");
       assert.equal(await page.evaluate(() => document.activeElement?.id), "result-title");
-      await page.getByRole("button", { name: "Partilhar no Telegram" }).click();
+      await button('Partilhar texto no Telegram').click();
       await page.getByText("Meditação partilhada.").waitFor();
       const share = fixture.sends.find(s => s.method === 'savePreparedInlineMessage');
       assert.match(String(share?.form.get('result')), /\*Bom dia\*/);
@@ -329,22 +371,68 @@ describe("[Unit] HTTP server", () => {
       await page.getByRole("button", { name: "Copiar texto" }).click();
       await snackBar.getByText("Texto para Signal copiado.", { exact: true }).waitFor();
       assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Bom dia\n\nDescrição/);
-      await switchTool('Preparar textos');
+      assert.equal(await button('Adicionar áudio').count(), 0);
+      await switchTool('Preparar mensagens');
+      await page.getByRole('region', { name: 'Texto para Signal' }).waitFor();
+      await button('Nova mensagem').click();
       assert.equal(await page.getByLabel('Título', { exact: true }).inputValue(), '');
-      await switchTool('Preparar áudio');
       await page.getByLabel('Ligação do YouTube').fill('https://youtu.be/example');
       await page.getByLabel('Título', { exact: true }).fill('Uma manhã nova');
-      await button('Preparar textos').click();
-      await page.getByLabel('Áudio da meditação').setInputFiles(audioFile);
-      await button('Preparar pré-visualização do áudio').click();
-      await openResult('Pré-visualização do áudio', 'audio');
-      const reviewed = result('Pré-visualização do áudio');
-      assert.match(await reviewed.innerText(), /Uma manhã nova/);
-      await reviewed.getByRole('button', { name: 'Publicar no canal' }).click();
-      await reviewed.getByText('meditations', { exact: false }).waitFor();
+      await button('Pré-visualizar').click();
+      await button('Adicionar áudio').click();
+      const mp3 = page.getByLabel('Ficheiro MP3');
+      assert.ok(await mp3.evaluate(input => input === document.activeElement));
+      await mp3.setInputFiles(audioFile);
+      await page.getByText('Signal', { exact: true }).click();
+      await mp3.waitFor({ state: 'hidden' });
+      await page.getByText('Telegram', { exact: true }).click();
+      await mp3.waitFor();
+      assert.match(await mp3.inputValue(), /meditacao\.mp3$/);
+      const privateAudio = () => fixture.sends.filter(s =>
+          s.method === 'sendAudio' && s.form.get('chat_id') === String(telegramUser.id));
+      assert.equal(privateAudio().length, 0);
+      await page.route('**/mini-app/api/audio/preview', route =>
+          route.fulfill({ status: 429, json: { error: 'Tenta novamente daqui a pouco.' } }), { times: 1 });
+      await button('Enviar áudio com legenda').click();
+      await page.getByText('Tenta novamente daqui a pouco.').waitFor();
+      assert.match(await mp3.inputValue(), /meditacao\.mp3$/);
+      const releaseAudio = Promise.withResolvers<void>();
+      await page.route('**/mini-app/api/audio/preview', async route => {
+        await releaseAudio.promise;
+        await route.continue();
+      }, { times: 1 });
+      await button('Enviar áudio com legenda').click();
+      await page.getByRole('progressbar', { name: 'A carregar MP3' }).waitFor();
+      await back.click();
+      await checkView('Ferramentas');
+      releaseAudio.resolve();
+      const audioSent = page.getByText('Áudio com legenda enviado para a tua conversa privada.', { exact: true });
+      await audioSent.waitFor({ state: 'attached' });
+      assert.ok(await heading('Ferramentas').isVisible());
+      await openTool('Preparar mensagens');
+      await audioSent.waitFor();
+      assert.equal(privateAudio().length, 1);
+      assert.match(String(privateAudio()[0].form.get('caption')), /\*Uma manhã nova\*/);
+      await page.waitForFunction(() => (document.querySelector('audio')?.duration ?? 0) > 10);
+      await page.locator('audio').evaluate(audio => { (audio as HTMLAudioElement).currentTime = 3; });
+      await page.getByText('Signal', { exact: true }).click();
+      await button('Copiar texto').waitFor();
+      assert.equal(await button('Publicar no canal').count(), 0);
+      await page.getByText('Telegram', { exact: true }).click();
+      await page.locator('audio[controls]').waitFor();
+      assert.equal(await page.locator('audio').evaluate(audio => (audio as HTMLAudioElement).currentTime), 3);
+      assert.match(await page.getByRole('link', { name: /^Descarregar/ }).getAttribute('href') ?? '', /^blob:/);
+      await button('Publicar no canal').click();
+      await page.getByText('meditations', { exact: true }).waitFor();
       const channelSends = () => fixture.sends.filter(s => s.method === 'sendAudio' && s.form.get('chat_id') === '@meditations');
       assert.equal(channelSends().length, 0);
-      await reviewed.getByRole('button', { name: 'Confirmar publicação' }).click();
+      await button('Confirmar publicação').click();
+      await page.getByText('Áudio publicado no canal meditations.').waitFor();
+      assert.equal(await button('Publicar no canal').count(), 0);
+      await switchTool('Resultados');
+      await openResult('Pré-visualização do áudio', 'audio');
+      assert.match(await result('Pré-visualização do áudio').innerText(), /Uma manhã nova/);
+      assert.equal(await button('Publicar no canal').count(), 0);
       await result('Publicação no canal').getByText('Concluído', { exact: true }).waitFor();
       assert.equal(channelSends().length, 1);
       assert.match(String(channelSends()[0].form.get('caption')), /Uma manhã nova/);

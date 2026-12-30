@@ -1,5 +1,6 @@
 import { DatePipe } from "@angular/common";
-import { Component, computed, DestroyRef, inject, input, signal } from "@angular/core";
+import type { ElementRef, OnInit } from "@angular/core";
+import { Component, computed, DestroyRef, inject, input, signal, viewChild } from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import type { MiniAppJob, MiniAppJobKind } from "@mini-app/contracts";
@@ -19,10 +20,23 @@ const names: Record<MiniAppJobKind, string> = {
   selector: "app-job-result",
   imports: [ DatePipe, MatButtonModule, MatCardModule, TaskProgress ],
   templateUrl: "./job-result.html",
+  styles: [ `
+    mat-card-content.card-stack {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: .75rem;
+    }
+
+    .audio-name {
+      overflow-wrap: anywhere;
+    }
+  ` ],
 })
-export class JobResult {
+export class JobResult implements OnInit {
   readonly item = input.required<MiniAppJob>();
   readonly channel = input<string>();
+  readonly inlineAudio = input<File>();
+  private readonly player = viewChild<ElementRef<HTMLAudioElement>>("player");
   private readonly api = inject(MiniAppApi);
   private readonly telegram = inject(TelegramWebApp);
   private readonly destroy = inject(DestroyRef);
@@ -39,16 +53,31 @@ export class JobResult {
     uncertain: "Não foi possível confirmar o envio para a conversa privada.",
     "chat-unavailable": "Para receber o vídeo, permite que o bot te envie mensagens ou inicia a conversa com o bot.",
   };
+  protected readonly audioDeliveries = {
+    ...this.deliveries,
+    pending: "A enviar áudio com legenda para a tua conversa privada",
+    sent: "Áudio com legenda enviado para a tua conversa privada.",
+  };
   protected readonly activeAction = signal<"open" | "cancel" | "publish" | "retry-delivery" | null>(null);
   protected readonly busy = computed(() => this.activeAction() !== null);
   protected readonly error = signal("");
   protected readonly url = signal("");
   protected readonly confirm = signal(false);
   protected readonly publication = computed(() => this.jobs.items().find(job =>
-      job.kind === "publish" && job.previewId === this.item().id && job.state !== "failed" && job.state !== "cancelled"));
+      job.kind === "publish" && job.previewId === this.item().id));
 
   constructor() {
     this.destroy.onDestroy(() => { if (this.url()) URL.revokeObjectURL(this.url()); });
+  }
+
+  ngOnInit(): void {
+    // Audio previews preserve the original MP3. Reuse it instead of downloading the upload again.
+    const audio = this.inlineAudio();
+    if (audio) this.url.set(URL.createObjectURL(audio));
+  }
+
+  pauseAudio(): void {
+    this.player()?.nativeElement.pause();
   }
 
   protected async perform(action: "open" | "cancel" | "publish" | "retry-delivery"): Promise<void> {
@@ -78,10 +107,9 @@ export class JobResult {
 }
 
 @Component({
-  selector: "app-results",
+  selector: "app-history",
   imports: [ JobResult, TaskProgress, MatButtonModule ],
   template: `
-
     <p class="feedback" role="status">{{ jobs.notice() }}</p>
     @for (request of jobs.submissions(); track request.key) {
       @if (request.error) {
@@ -101,7 +129,7 @@ export class JobResult {
     }
   `,
 })
-export class Results {
+export class History {
   protected readonly names = names;
   readonly channel = input<string>();
   protected readonly jobs = inject(MiniAppJobs);

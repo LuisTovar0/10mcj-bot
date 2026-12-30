@@ -1,8 +1,11 @@
 @if (formatted(); as result) {
     <section aria-labelledby="result-title">
         <div class="section-head">
-            <h2 id="result-title" tabindex="-1" #resultTitle>Textos preparados</h2>
-            <button matButton type="button" (click)="edit()">Editar texto</button>
+            <h2 id="result-title" tabindex="-1" #resultTitle>Pré-visualização</h2>
+            <div class="actions">
+                <button matButton type="button" (click)="edit()">Editar texto</button>
+                <button matButton type="button" (click)="newMessage()">Nova mensagem</button>
+            </div>
         </div>
         <mat-button-toggle-group class="versions" aria-label="Escolher versão" [value]="version()"
                                  (change)="selectVersion($event.value)">
@@ -12,8 +15,8 @@
         @let isTelegram = version() === "telegram";
         @let showShare = isTelegram && canShare;
         @let preview = result.preview;
-        <p id="preview-label" class="hint">{{ isTelegram ? "Pré-visualização para Telegram" : "Texto para Signal" }}</p>
-        <mat-card appearance="outlined" role="region" aria-labelledby="preview-label" tabindex="0">
+        <mat-card appearance="outlined" role="region" tabindex="0"
+                  [attr.aria-label]="isTelegram ? 'Pré-visualização para Telegram' : 'Texto para Signal'">
             <mat-card-content class="preview">
                 @if (isTelegram) {
                     <div>{{ preview.date }}</div>
@@ -40,38 +43,20 @@
                 }
             </mat-card-content>
         </mat-card>
-        <div class="actions">
+        <div class="message-actions">
             @if (showShare) {
-                <button matButton="filled" type="button" [disabled]="expired() || sharing()" (click)="share(result)">
-                    Partilhar no Telegram
+                <button matButton="filled" class="share" type="button" [disabled]="expired() || sharing()"
+                        (click)="share(result)">
+                    @if (sharing()) {
+                        <app-task-progress label="A preparar a partilha" [size]="18" />
+                    }
+                    Partilhar texto no Telegram
                 </button>
             }
             <button [matButton]="showShare ? 'outlined' : 'filled'" type="button" (click)="copy(result)">
                 {{ isTelegram ? "Copiar Markdown" : "Copiar texto" }}
             </button>
-            @if (sharing()) {
-                <app-task-progress label="A preparar a partilha" />
-            }
         </div>
-        @if (audioMode()) {
-            <form class="form-stack" (submit)="prepareAudio($event, result)">
-                <label class="file-field">Áudio da meditação
-                    <input type="file" #audio accept="audio/*" required (change)="file.set(selectFile(audio))">
-                </label>
-                <p class="hint">Até {{ uploadLimitMb }} MB. Guarda a pré-visualização para ouvir o áudio com esta
-                    legenda.</p>
-                <button matButton="filled"
-                        type="submit"
-                        aria-label="Preparar pré-visualização do áudio"
-                        [disabled]="submitting() || expired()">
-                    @if (submitting()) {
-                        <app-task-progress label="A enviar áudio" [size]="18" />
-                    } @else {
-                        Preparar pré-visualização do áudio
-                    }
-                </button>
-            </form>
-        }
         <p class="feedback" role="status">{{ resultStatus() }}</p>
         @if (manualCopy(); as textToCopy) {
             <mat-form-field appearance="outline" subscriptSizing="dynamic" class="copy-source">
@@ -79,8 +64,58 @@
                 <textarea matInput #copySource readonly rows="6" [value]="textToCopy"></textarea>
             </mat-form-field>
         }
+        @if (canPreviewAudio()) {
+            <section class="audio" [hidden]="!isTelegram" aria-labelledby="telegram-audio-title">
+                <h3 id="telegram-audio-title" tabindex="-1" #audioHeading>Áudio para o Telegram</h3>
+                @if (audioOpen()) {
+                    <form class="form-stack" (submit)="prepareAudio($event, result)">
+                        <label class="file-field">Ficheiro MP3
+                            <input type="file" #audio accept=".mp3,audio/mpeg" required aria-describedby="audio-hint"
+                                   [disabled]="submitting() || expired()" (change)="selectAudio(audio)">
+                        </label>
+                        <p id="audio-hint" class="hint">MP3 até {{ uploadLimitMb }} MB. O bot envia o áudio com esta
+                            legenda para a tua conversa privada.</p>
+                        <p role="alert" class="error">{{ audioError() }}</p>
+                        <div class="actions">
+                            <button matButton="filled" type="submit" [disabled]="!file() || submitting() || expired()">
+                                @if (submitting()) {
+                                    <app-task-progress label="A carregar MP3" [size]="18" />
+                                    A carregar MP3…
+                                } @else {
+                                    Enviar áudio com legenda
+                                }
+                            </button>
+                            <button matButton type="button" [disabled]="submitting()" (click)="showAudioForm(false)">
+                                Cancelar
+                            </button>
+                        </div>
+                    </form>
+                } @else if (audioPreview(); as clip) {
+                    @if (audioJob(); as job) {
+                        <app-job-result [item]="job" [inlineAudio]="clip.file" [channel]="channel()" />
+                    } @else {
+                        <p role="status">A pré-visualização do áudio expirou.</p>
+                    }
+                    @if (audioJob()?.state !== "running" && audioJob()?.delivery !== "pending") {
+                        <button matButton #addAudio type="button" [disabled]="expired()" (click)="showAudioForm(true)">
+                            Substituir áudio
+                        </button>
+                    }
+                } @else {
+                    <p class="hint">Podes enviar a mensagem com um MP3 para a tua conversa privada.</p>
+                    <button matButton="outlined" #addAudio type="button" [disabled]="expired()"
+                            (click)="showAudioForm(true)">Adicionar áudio
+                    </button>
+                }
+            </section>
+        }
     </section>
 } @else {
+    <p class="intro">Prepara o texto para o Telegram e o Signal.
+        @if (canPreviewAudio()) {
+            No Telegram, podes enviar o áudio com a legenda.
+        }
+    </p>
     <button matButton="outlined" type="button" [disabled]="formatting() || expired()" (click)="switchEntry()">
         {{ paste() ? (text().trim() ? "Preencher campos com este texto" : "Preencher campos") : "Colar texto completo" }}
     </button>
@@ -117,11 +152,11 @@
             </mat-form-field>
         }
         <p id="format-error" role="alert" class="error feedback">{{ formatError() }}</p>
-        <button matButton="filled" type="submit" aria-label="Preparar textos" [disabled]="expired() || formatting()">
+        <button matButton="filled" type="submit" aria-label="Pré-visualizar" [disabled]="expired() || formatting()">
             @if (formatting()) {
-                <app-task-progress label="A preparar textos" [size]="18" />
+                <app-task-progress label="A preparar a pré-visualização" [size]="18" />
             } @else {
-                Preparar textos
+                Pré-visualizar
             }
         </button>
     </form>

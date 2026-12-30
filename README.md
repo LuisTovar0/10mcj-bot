@@ -6,22 +6,24 @@ It prepares captioned audio for Telegram, formats text for Signal, and creates c
 ## Using the Telegram bot
 
 Open the Mini App from the bot’s profile or tap **Abrir** in the private chat if the
-[menu button is configured](docs/deployment.md#telegram-mini-app). Enter the YouTube link, title
-and optional subtitle, or paste the existing meditation text. Preview both versions, share
-the Telegram version to a chat you choose, or copy the Signal version. Add an MP3 to
-prepare an audio preview with its caption.
+[menu button is configured](docs/deployment.md#telegram-mini-app). Choose **Preparar mensagens**.
+Enter the YouTube link, title and optional subtitle, or paste the existing meditation text.
+Tap **Pré-visualizar** to review both versions. Share just the Telegram text to a chat you
+choose, copy its Markdown, or switch to **Signal** to copy the plain text.
 
-Editors can use the forms to create a cover or video, manage meditations on the website,
-and publish a reviewed audio preview to the configured Telegram channel. Available tools
-depend on the bot’s configuration. Upload files directly in the app and open **Resultados**
-to check progress, play or download completed media, and see whether the private-chat copy
-arrived. In-app files are available for one hour after completion while the worker is running.
+To include audio, choose **Adicionar áudio** under **Telegram**, select an MP3 and tap **Enviar áudio com legenda**. The
+bot sends the recording with the caption to your private
+Telegram chat. Follow the send, listen to the MP3, download it or replace it on the same screen.
+Editors can choose **Publicar no canal** beside the finished audio and confirm the channel.
+If you switch tools, return to **Preparar mensagens** to continue. Choose **Nova mensagem**
+to start again.
 
-You can switch tools while an upload is in progress. **Resultados** shows pending uploads
-and accepted jobs. Up to two jobs per person can run there at once, including pending
-Telegram deliveries. Each cancellable task has its own cancel button. In chat, finish or
-cancel the current conversation before starting another. Chat commands like `/cancel`
-only affect the chat.
+Editors can also create covers and videos and manage website meditations, depending on the bot’s
+configuration. **Resultados** shows recent jobs from all tools. Use it to check progress and
+delivery or reopen a file. In-app files are available for one hour after completion while the
+worker is running. Up to two jobs per person can run at once, including pending Telegram
+deliveries. Each cancellable task has its own cancel button. In chat, finish or cancel the current
+conversation before starting another. Chat commands like `/cancel` only affect the chat.
 
 Use `/pt` to see the general and meditation commands available to you,
 `/pt_menu` to open the Portuguese interactive menu, and `/pt_info` for the walkthrough.

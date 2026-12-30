@@ -2,7 +2,7 @@ import { Injectable, signal } from "@angular/core";
 import type { Meditation } from "@mini-app/contracts";
 
 export type MeditationOperation = "upcoming" | "find" | "create" | "suggest" | "publisher";
-export type MiniAppView = "menu" | "textos" | "audio" | "capa" | "video" | "resultados" | MeditationOperation;
+export type MiniAppView = "menu" | "preparar" | "capa" | "video" | "historico" | MeditationOperation;
 
 @Injectable({ providedIn: "root" })
 export class MiniAppNavigation {

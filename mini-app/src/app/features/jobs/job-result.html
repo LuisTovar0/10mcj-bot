@@ -2,20 +2,31 @@
 <article class="result-entry">
     <mat-card appearance="outlined">
         <mat-card-content class="card-stack">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <h3>{{ name() }}</h3>
-                <time [attr.datetime]="job.createdAt | date:'yyyy-MM-ddTHH:mm:ssZ'">{{ job.createdAt | date:'dd/MM HH:mm' }}</time>
-            </div>
-            @if (job.state === "running") {
-                <app-task-progress [label]="states.running + ': ' + name()" [cancellable]="job.cancellable"
-                                   [disabled]="busy() || expired()" (cancelTask)="perform('cancel')" />
+            @if (inlineAudio(); as audio) {
+                <p class="audio-name"><strong>{{ audio.name }}</strong></p>
             } @else {
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3>{{ name() }}</h3>
+                    <time [attr.datetime]="job.createdAt | date:'yyyy-MM-ddTHH:mm:ssZ'">{{ job.createdAt | date:'dd/MM HH:mm' }}</time>
+                </div>
+            }
+            @if (job.state === "running") {
+                @if (inlineAudio()) {
+                    <div class="actions" role="status">
+                        <app-task-progress label="A preparar áudio" />
+                        A preparar áudio…
+                    </div>
+                } @else {
+                    <app-task-progress [label]="states.running + ': ' + name()" [cancellable]="job.cancellable"
+                                       [disabled]="busy() || expired()" (cancelTask)="perform('cancel')" />
+                }
+            } @else if (!inlineAudio() || job.state !== "ready") {
                 <p role="status">{{ states[job.state] }}</p>
             }
             @if (job.error) {
-                <p class="error">{{ job.error }}</p>
+                <p class="error" role="alert">{{ job.error }}</p>
             }
-            @if (job.caption) {
+            @if (job.caption && !inlineAudio()) {
                 <p class="caption">{{ job.caption }}</p>
             }
             @if (job.tags?.length) {
@@ -24,10 +35,14 @@
                 }</ul>
             }
             @if (job.delivery; as delivery) {
+                @let status = (inlineAudio() ? audioDeliveries : deliveries)[delivery];
                 @if (delivery === "pending") {
-                    <app-task-progress [label]="deliveries.pending" />
+                    <div class="actions" role="status">
+                        <app-task-progress [label]="status" />
+                        {{ status }}…
+                    </div>
                 } @else {
-                    <p class="hint" role="status">{{ deliveries[delivery] }}</p>
+                    <p class="hint" role="status">{{ status }}</p>
                 }
                 @if (delivery === "chat-unavailable") {
                     <button matButton="outlined" type="button" [disabled]="busy() || expired()"
@@ -43,9 +58,11 @@
                     } @else if (file.type.startsWith("video/")) {
                         <video class="media-preview" [src]="src" controls playsinline></video>
                     } @else if (file.type.startsWith("audio/")) {
-                        <audio [src]="src" controls></audio>
+                        <audio #player [src]="src" [attr.aria-label]="name()" controls></audio>
                     }
-                    <a matButton="outlined" [href]="src" [download]="file.name">Descarregar {{ file.name }}</a>
+                    <a matButton="outlined" [href]="src" [download]="file.name">
+                        Descarregar {{ inlineAudio() ? "MP3" : file.name }}
+                    </a>
                 } @else {
                     <button matButton="outlined"
                             type="button"
@@ -60,8 +77,22 @@
                     </button>
                 }
             }
-            @if (channel(); as destination) {
-                @if (job.kind === "audio/preview" && job.state === "ready" && !publication() && !jobs.submitting("publish", job.id)) {
+            @if (job.kind === "audio/preview" && job.state === "ready" && channel(); as destination) {
+                @let sent = publication();
+                @let publishing = jobs.submitting("publish", job.id);
+                @if (inlineAudio()) {
+                    @if (publishing || sent?.state === "running") {
+                        <div class="actions" role="status">
+                            <app-task-progress label="A publicar no canal" />
+                            A publicar no canal {{ destination }}…
+                        </div>
+                    } @else if (sent?.state === "ready") {
+                        <p role="status">Áudio publicado no canal {{ destination }}.</p>
+                    } @else if (sent?.error) {
+                        <p role="alert" class="error">{{ sent?.error }}</p>
+                    }
+                }
+                @if (!publishing && (!sent || sent.state === "failed" || sent.state === "cancelled")) {
                     @if (confirm()) {
                         <div class="publish-review card-stack">
                             <p>Publicar este áudio e a legenda apresentada no canal <strong>{{ destination }}</strong>?

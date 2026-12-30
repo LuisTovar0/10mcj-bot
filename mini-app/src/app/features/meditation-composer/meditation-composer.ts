@@ -1,6 +1,7 @@
 import { DOCUMENT } from "@angular/common";
-import type { ElementRef } from "@angular/core";
-import { afterNextRender, Component, inject, Injector, input, signal, ViewChild } from "@angular/core";
+import {
+  afterNextRender, afterRenderEffect, Component, computed, ElementRef, inject, Injector, input, signal, ViewChild,
+} from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { MatButtonToggleModule } from "@angular/material/button-toggle";
 import { MatCardModule } from "@angular/material/card";
@@ -15,6 +16,7 @@ import { MiniAppClipboard } from "../../core/mini-app-clipboard";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { TelegramWebApp } from "../../core/telegram-web-app";
 import { TaskProgress } from "../../shared/task-progress";
+import { JobResult } from "../jobs/history.component";
 
 type Version = "telegram" | "signal";
 
@@ -29,7 +31,10 @@ function httpUrl(address: string): string | null {
 
 @Component({
   selector: "app-meditation-composer",
-  imports: [ MatButtonModule, MatButtonToggleModule, MatCardModule, MatFormFieldModule, MatInputModule, TaskProgress ],
+  host: { "[hidden]": "!visible()" },
+  imports: [
+    MatButtonModule, MatButtonToggleModule, MatCardModule, MatFormFieldModule, MatInputModule, TaskProgress, JobResult,
+  ],
   templateUrl: "./meditation-composer.html",
   styleUrl: "./meditation-composer.scss",
 })
@@ -42,15 +47,27 @@ export class MeditationComposer {
   @ViewChild("meditation") private meditation?: ElementRef<HTMLInputElement | HTMLTextAreaElement>;
   @ViewChild("resultTitle") private resultTitle?: ElementRef<HTMLElement>;
   @ViewChild("copySource") private copySource?: ElementRef<HTMLTextAreaElement>;
-  readonly audioMode = input(false);
+  @ViewChild("audioHeading") private audioHeading?: ElementRef<HTMLHeadingElement>;
+  @ViewChild("audio") private audio?: ElementRef<HTMLInputElement>;
+  @ViewChild("addAudio", { read: ElementRef }) private addAudio?: ElementRef<HTMLButtonElement>;
+  @ViewChild(JobResult) private audioResult?: JobResult;
+  readonly visible = input.required<boolean>();
+  readonly canPreviewAudio = input.required<boolean>();
+  readonly channel = input<string>();
   private readonly jobs = inject(MiniAppJobs);
   protected readonly submitting = () => this.jobs.submitting("audio/preview");
+  protected readonly audioOpen = signal(false);
+  protected readonly audioError = signal("");
+  protected readonly audioPreview = signal<{ id: string; file: File } | null>(null);
+  protected readonly audioJob = computed(() => {
+    const id = this.audioPreview()?.id;
+    return id ? this.jobs.items().find(job => job.id === id) : undefined;
+  });
   protected readonly paste = signal(false);
   protected readonly url = signal("");
   protected readonly title = signal("");
   protected readonly subtitle = signal("");
   protected readonly file = signal<File | undefined>(undefined);
-  protected readonly selectFile = selectedFile;
   protected readonly uploadLimitMb = uploadLimitMb;
   private draft: MiniAppFormatRequest = { text: "" };
   private previewRevision = 0;
@@ -67,6 +84,20 @@ export class MeditationComposer {
   protected readonly manualCopy = signal<string | null>(null);
   protected readonly httpUrl = httpUrl;
 
+  constructor() {
+    afterRenderEffect({
+      write: () => {
+        if (!this.visible() || this.version() === "signal") this.audioResult?.pauseAudio();
+      },
+    });
+  }
+
+  private focusWhenVisible(target: () => ElementRef<HTMLElement> | undefined): void {
+    afterNextRender(() => {
+      if (this.visible()) target()?.nativeElement.focus();
+    }, { injector: this.injector });
+  }
+
   protected async prepare(event: Event): Promise<void> {
     event.preventDefault();
     if (this.expired() || this.formatting()) return;
@@ -81,7 +112,7 @@ export class MeditationComposer {
       if (this.paste()) this.applyFields(formatted);
       this.selectVersion("telegram");
       this.formatted.set(formatted);
-      afterNextRender(() => this.resultTitle?.nativeElement.focus(), { injector: this.injector });
+      this.focusWhenVisible(() => this.resultTitle);
     } catch (error) {
       this.formatError.set(actionError(error));
     } finally {
@@ -99,7 +130,7 @@ export class MeditationComposer {
     this.formatting.set(true);
     try {
       this.applyFields(await this.api.format({ text: this.text() }));
-      afterNextRender(() => this.meditation?.nativeElement.focus(), { injector: this.injector });
+      this.focusWhenVisible(() => this.meditation);
     } catch (error) {
       this.formatError.set(actionError(error));
     } finally {
@@ -115,11 +146,24 @@ export class MeditationComposer {
     this.paste.set(false);
   }
 
+  protected showAudioForm(open: boolean): void {
+    if (open) this.audioResult?.pauseAudio();
+    this.audioOpen.set(open);
+    this.file.set(undefined);
+    this.audioError.set("");
+    this.focusWhenVisible(() => open ? this.audio : this.addAudio);
+  }
+
+  protected selectAudio(input: HTMLInputElement): void {
+    this.file.set(selectedFile(input));
+    this.audioError.set(input.validationMessage);
+  }
+
   protected async prepareAudio(event: Event, result: MiniAppFormattedText): Promise<void> {
     event.preventDefault();
     const audio = this.file();
-    if (!audio || this.expired() || this.submitting()) return;
-    this.resultStatus.set("");
+    if (!audio || !this.canPreviewAudio() || this.version() !== "telegram" || this.expired() || this.submitting()) return;
+    this.audioError.set("");
     const body = new FormData();
     body.set("url", result.preview.url);
     body.set("title", result.preview.title);
@@ -127,17 +171,35 @@ export class MeditationComposer {
     body.set("audio", audio);
     body.set("telegram", result.telegram);
     try {
-      await this.jobs.submit("audio/preview", body);
+      const job = await this.jobs.submit("audio/preview", body, { stayOnPage: true });
+      if (this.formatted() !== result) return;
+      this.audioPreview.set({ id: job.id, file: audio });
+      this.audioOpen.set(false);
+      this.file.set(undefined);
+      this.focusWhenVisible(() => this.version() === "telegram" ? this.audioHeading : undefined);
     } catch (error) {
-      this.resultStatus.set(actionError(error));
+      if (this.formatted() === result) this.audioError.set(actionError(error));
     }
   }
 
   protected edit(): void {
+    this.audioResult?.pauseAudio();
+    this.audioPreview.set(null);
+    this.audioOpen.set(false);
+    this.audioError.set("");
     this.file.set(undefined);
     this.previewRevision++;
     this.formatted.set(null);
-    afterNextRender(() => this.meditation?.nativeElement.focus(), { injector: this.injector });
+    this.focusWhenVisible(() => this.meditation);
+  }
+
+  protected newMessage(): void {
+    this.paste.set(false);
+    this.url.set("");
+    this.title.set("");
+    this.subtitle.set("");
+    this.text.set("");
+    this.edit();
   }
 
   protected selectVersion(version: Version): void {
@@ -157,7 +219,7 @@ export class MeditationComposer {
       const { id } = await this.api.prepareShare({ ...this.draft, telegram: formatted.telegram });
       if (revision !== this.previewRevision || this.expired()) return;
       this.resultStatus.set("");
-      if (this.document.hidden) return;
+      if (this.document.hidden || !this.visible()) return;
 
       const sent = await this.telegram.share(id);
       if (revision === this.previewRevision) {
@@ -181,6 +243,7 @@ export class MeditationComposer {
     this.manualCopy.set(copied ? null : text);
     if (!copied) {
       afterNextRender(() => {
+        if (!this.visible()) return;
         const field = this.copySource?.nativeElement;
         field?.focus();
         field?.select();

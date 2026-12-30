@@ -6,14 +6,14 @@
 <main>
     @let state = session.state();
     @if (state.kind !== "ready") {
-        <h1>Preparar meditação</h1>
+        <h1>Ferramentas</h1>
     }
 
     <p id="session-message" role="status" #sessionMessage>
         @if (session.expired()) {
             A sessão expirou. Fecha esta janela e volta a abri-la no Telegram.
         } @else if (state.kind === "outside-telegram") {
-            Abre a conversa privada com o bot no Telegram e toca em Abrir para preparar a tua meditação.
+            Abre a conversa privada com o bot no Telegram e toca em Abrir.
         } @else if (state.kind === "error") {
             {{ state.message }}
         }
