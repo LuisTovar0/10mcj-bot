@@ -23,6 +23,9 @@
 @switch (operation()) {
     @case ("upcoming") {
         @if (!loading() && !error()) {
+            @if (upcoming()[0]?.podcastVerification; as verification) {
+                <app-podcast-verification [verification]="verification" (refresh)="load()" />
+            }
             <mat-list role="list" aria-label="Próximas meditações">
                 @for (record of upcoming(); track record.id) {
                     <mat-list-item role="listitem" class="meditation-record" lines="3">
@@ -57,6 +60,9 @@
                 </button>
             </form>
             @if (found(); as record) {
+                @if (record.podcastVerification; as verification) {
+                    <app-podcast-verification [verification]="verification" (refresh)="find(record.date)" />
+                }
                 <mat-card appearance="outlined">
                     <mat-card-content>
                         <h3>{{ record.title }}</h3>

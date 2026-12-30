@@ -17,8 +17,14 @@ export interface MeditationAssets {
   audio: MeditationCheck;
 }
 
+export interface PodcastVerification {
+  codeLength: number;
+  expiresAt: number;
+}
+
 export interface MeditationLookup extends Meditation {
   status: MeditationAssets & { youtube: MeditationCheck; podcast: MeditationCheck };
+  podcastVerification?: PodcastVerification;
 }
 
 export const meditationCheckLabels = {

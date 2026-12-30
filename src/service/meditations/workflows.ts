@@ -43,8 +43,10 @@ export class MeditationWorkflows {
   private async withStatus(records: SiteMeditation[]): Promise<MeditationLookup[]> {
     if (!records.length) return [];
     const [ youtube, podcast ] = await Promise.allSettled([ this.youtube.check(records), this.podcast.check(records) ]);
+    const podcastVerification = this.podcast.verification;
     return records.map(({ assets, ...record }, index) => ({
       ...record,
+      ...(podcastVerification && { podcastVerification }),
       status: {
         ...assets,
         youtube: (youtube.status === 'fulfilled' ? youtube.value[index] : null) ?? null,

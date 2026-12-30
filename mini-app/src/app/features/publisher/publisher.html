@@ -213,6 +213,8 @@
                 <app-task-progress label="A verificar episódios desta data" />
             } @else if (podcast()?.occupied === true) {
                 <p class="hint">Já existe um episódio para esta data.</p>
+            } @else if (podcast()?.verification; as verification) {
+                <app-podcast-verification [verification]="verification" (refresh)="checkPodcast()" />
             } @else if (podcastNotice()) {
                 <p class="hint">{{ podcastNotice() }}</p>
                 <button matButton type="button" (click)="checkPodcast()">Verificar novamente</button>
@@ -224,7 +226,7 @@
                 </button>
             }
             <ng-container [ngTemplateOutlet]="status" [ngTemplateOutletContext]="{ $implicit: 'podcast' }" />
-            @if (current.actions.podcast?.state === 'failed' && capabilities().podcast && !checking() && !podcastNotice()) {
+            @if (current.actions.podcast?.state === 'failed' && capabilities().podcast && !checking() && !podcastNotice() && !podcast()?.verification) {
                 <button matButton type="button" (click)="checkPodcast()">Atualizar disponibilidade</button>
             }
         </section>

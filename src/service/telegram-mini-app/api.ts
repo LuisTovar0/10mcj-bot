@@ -1,15 +1,15 @@
 import type { BunRequest } from 'bun';
-import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { separatorColors } from '../../domain/thumbnail-style';
-import type { MiniAppMedia } from '../mini-app-media/media';
 import { formatMeditation, prepareAudio, sendPreparedAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
+import { podcastLabel } from '../meditations/podcast';
 import { MeditationPublisher, validPublisherEdits } from '../meditations/publisher';
 import { publisherActions } from '../meditations/publisher-store';
-import { podcastLabel } from '../meditations/podcast';
 import type { MeditationWorkflows } from '../meditations/workflows';
+import type { MiniAppMedia } from '../mini-app-media/media';
 import BotError from '../telegram-bot/bot-error';
 import type IBotUtilsService from '../telegram-bot/interfaces/i-bot-utils.service';
 import type IListsService from '../telegram-bot/interfaces/i-lists.service';
@@ -17,8 +17,8 @@ import { telegramInfoUrl } from '../telegram-bot/text-formatting.service';
 import type {
   MiniAppCapabilities, MiniAppFormattedText, MiniAppJobKind, MiniAppSession, PublisherAction, PublisherEdits,
 } from './contracts';
-import { verifyMiniAppUser } from './init-data';
 import { cmsFields, type CmsSelection } from './contracts';
+import { verifyMiniAppUser } from './init-data';
 import {
   dateField, invalid, mediaFile, meditationFields, readInput, reviewedMeditation, selectedAuthor, selectedTags,
   stringField,
@@ -34,7 +34,7 @@ export interface MiniAppServices {
   media: Pick<MiniAppMedia, 'coverEnabled' | 'coverDefaults' | 'coverBackground' | 'createCover' | 'createVideo'>;
   channel?: string;
   publisher?: Pick<MeditationPublisher, 'capabilities' | 'current' | 'create' | 'save' | 'reset' |
-      'uploadImage' | 'asset' | 'checkPodcast' | 'start' | 'cancel' | 'open' | 'details' | 'reviewCms' | 'cmsAsset'>;
+      'uploadImage' | 'asset' | 'checkPodcast' | 'verifyPodcast' | 'start' | 'cancel' | 'open' | 'details' | 'reviewCms' | 'cmsAsset'>;
   jobs: MiniAppJobs;
 }
 
@@ -410,6 +410,12 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
         const { id } = await readInput(request, false);
         return json(await publisher.checkPodcast(userId, draftId(id)));
       }), 90),
+      '/publisher/podcast-verify': post(editor(async request => {
+        const { code, expiresAt } = await readInput(request, false);
+        if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) invalid('Verifica novamente os episódios.');
+        await publisher.verifyPodcast(stringField(code, 12), expiresAt);
+        return json(null);
+      }), 20),
       '/publisher/action/:action': post(editor(async (request, userId) => {
         const action = request.params.action as PublisherAction;
         if (!publisherActions.includes(action)) return unknownRoute();

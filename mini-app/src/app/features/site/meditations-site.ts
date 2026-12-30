@@ -7,14 +7,15 @@ import { MatDialog } from "@angular/material/dialog";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { MatListModule } from "@angular/material/list";
-import { meditationCheckIcon, meditationStatusLabels, photoUploadHint, uploadLimitMb } from "@mini-app/contracts";
 import type { Choice, Meditation, MeditationLookup, MiniAppJobKind } from "@mini-app/contracts";
+import { meditationCheckIcon, meditationStatusLabels, photoUploadHint, uploadLimitMb } from "@mini-app/contracts";
 import { selectedFile, tomorrowInLisbon } from "../../core/form-files";
 
 import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { type MeditationOperation, MiniAppNavigation } from "../../core/mini-app-navigation";
 import { MeditationTags } from "../../shared/meditation-tags";
+import { PodcastVerificationForm } from "../../shared/podcast-verification";
 import { TaskProgress } from "../../shared/task-progress";
 import { CoverDialog } from "../media/cover-dialog";
 
@@ -33,7 +34,7 @@ interface Review {
   selector: "app-meditations-site",
   imports: [
     MatButtonModule, MatCardModule, MatFormFieldModule, MatInputModule, MatListModule,
-    MeditationTags, NgTemplateOutlet, TaskProgress,
+    MeditationTags, NgTemplateOutlet, PodcastVerificationForm, TaskProgress,
   ],
   templateUrl: "./meditations-site.html",
 })

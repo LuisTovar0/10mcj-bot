@@ -77,6 +77,8 @@ also opens this comparison if a post already exists on the new draft's date.
 Uncheck any changes you want to keep only in the draft and tap **Aplicar alterações**.
 You can review and apply the remaining changes later. Podcast publishing is available
 only after the app confirms that the date is free, even if the episode's title differs.
+If the podcast account requires verification, enter the latest emailed code in **Código do podcast**
+and tap **Confirmar código**. This refreshes episode checks without publishing anything.
 
 To get emoji suggestions in the bot’s private chat, editors can use `/pt_med_emojis` or **Sugerir emojis com IA** in the
 **Meditações** menu. Send the meditation title, then its MP3.

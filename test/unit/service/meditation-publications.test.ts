@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict';
 import { describe, it } from 'mocha';
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { TagSuggestions } from '../../../src/service/meditations/media';
 import {
@@ -125,6 +125,100 @@ describe('Meditation publication checks', () => {
           ...record, date: '2026-12-' + day,
         })) ]),
         [ true, true, false, false ]);
+  });
+
+  it('handles the creator email challenge once and only releases episode checks after verification', async function () {
+    this.timeout(15_000);
+    const creator = 'https://creator.example.test';
+    const api = 'https://api.example.test';
+    const challenge = 'private-provider-challenge';
+    let signIns = 0;
+    let submissions = 0;
+    let lookups = 0;
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.route('**/*', route => {
+        if (route.request().url() === creator + '/') return route.fulfill({
+          contentType: 'text/html',
+          body: `<button>Entrar</button><label>Email<input></label><input type="password">
+            <button onclick="fetch('${ api }/v1/authentication/login',{method:'POST'})">Entrar</button>`,
+        });
+        if (route.request().url() === api + '/v1/authentication/login') return route.fulfill({
+          headers: { 'Access-Control-Allow-Origin': creator },
+          json: { data: { twoFactorRequired: true, challenge, expiresIn: 300, codeLength: 6 } },
+        });
+        return route.abort();
+      });
+      const client = new PodcastClient(api, '123', () => {
+        signIns++;
+        return submitPodcastLogin(page, creator, api, 'fixture@example.test', 'fixture-password');
+      }, async (url, options) => {
+        if (url.pathname === '/v1/authentication/login/two-factor') {
+          submissions++;
+          assert.equal(options.method, 'POST');
+          assert.equal(options.redirect, 'error');
+          assert.equal(new Headers(options.headers).has('authorization'), false);
+          const code = submissions === 1 ? 'BAD123' : 'ABC012';
+          assert.deepEqual(JSON.parse(String(options.body)), { challenge, code, app: 'podcasters' });
+          if (submissions === 1) return new Response('private provider error', { status: 401 });
+          return Response.json({ data: 'test.jwt.value' });
+        }
+        assert.equal(url.pathname, '/v1/private/audios');
+        assert.equal(new Headers(options.headers).get('authorization'), 'Bearer test.jwt.value');
+        lookups++;
+        return Response.json({ data: { total: 0, items: [] } });
+      });
+      const start = Date.now();
+      assert.deepEqual(await Promise.all([ client.check([ record ]), client.dateOccupied(record.date) ]), [ [ null ], null ]);
+      const pending = client.verification!;
+      assert.deepEqual(pending, { codeLength: 6, expiresAt: pending.expiresAt });
+      assert.ok(pending.expiresAt >= start + 300_000 && pending.expiresAt <= Date.now() + 300_000);
+      assert.equal(await client.dateOccupied(record.date), null);
+      assert.equal(signIns, 1);
+      await assert.rejects(client.verify('abc012', pending.expiresAt - 1), { status: 409 });
+      await assert.rejects(client.verify('bad!', pending.expiresAt), { status: 400 });
+      assert.equal(submissions, 0);
+      await assert.rejects(client.verify('bad123', pending.expiresAt), { status: 400, message: /recusou o código/ });
+      assert.equal(await client.dateOccupied(record.date), null);
+      assert.equal(lookups, 0);
+      const verified = client.verify('abc012', pending.expiresAt);
+      await assert.rejects(client.verify('abc012', pending.expiresAt), { status: 409 });
+      await verified;
+      assert.equal(client.verification, undefined);
+      assert.equal(await client.dateOccupied(record.date), false);
+      assert.deepEqual(await client.check([ record ]), [ false ]);
+      assert.equal(lookups, 2);
+      assert.equal(submissions, 2);
+      assert.equal(signIns, 1);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('does not send an expired code and refreshes the login on the next lookup', async () => {
+    let signIns = 0;
+    const client = new PodcastClient('https://api.example.test', '123', async () => ({
+      challenge: 'challenge-' + ++signIns, codeLength: 6, expiresAt: signIns === 1 ? 1 : Date.now() + 300_000,
+    }), async () => { throw new Error('Unexpected request'); });
+    assert.deepEqual(await client.check([ record ]), [ null ]);
+    await assert.rejects(client.verify('ABC123', 1), { status: 409 });
+    assert.equal(await client.dateOccupied(record.date), null);
+    assert.equal(signIns, 2);
+    assert.ok(client.verification!.expiresAt > Date.now());
+  });
+
+  it('explains provider failures during publication checks without exposing details or marking the date free', async () => {
+    const unavailable = new PodcastClient('https://api.example.test', '123', async () => {
+      throw new Error('private form and credentials');
+    });
+    await assert.rejects(unavailable.dateOccupied(record.date), { status: 502, message: /iniciar sessão/ });
+    for (const [ status, message ] of [ [ 403, /conta/ ], [ 429, /limite/ ] ] as const) {
+      const client = new PodcastClient('https://api.example.test', '123', async () => 'token',
+          async () => new Response('private API response', { status }));
+      assert.deepEqual(await client.check([ record ]), [ null ]);
+      await assert.rejects(client.dateOccupied(record.date), { status: 502, message });
+    }
   });
 
   it('renews an expired podcast session once for concurrent lookups', async () => {

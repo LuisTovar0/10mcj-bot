@@ -66,6 +66,12 @@ origins to derive the sibling files host. Set `PODCAST_UPLOAD_URL` to the full H
 audio registration endpoint if that host differs. Scheduled episodes require a
 publishing plan that supports scheduling.
 
+If the creator account requires email verification, an approved editor can enter
+the latest code in the Mini App's meditation list, date search or publisher. The bot
+shares a single pending sign-in and the resulting session across these tools. The
+challenge and session live in worker memory. A restart can require a new code.
+Verification only refreshes the episode checks. Publishing still requires confirmation.
+
 The YouTube lookup reads the public Videos tab and stores its catalog in MongoDB.
 
 For AI thumbnails, use the default Codex provider as described in the
