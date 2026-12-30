@@ -7,6 +7,7 @@ import { filesFolder } from "../config/constants";
 import type IVideoService from "./interfaces/i-video.service";
 import { VideoInputError } from "./interfaces/i-video.service";
 import { videoAudioLimitSeconds, videoAudioTooLong } from "./media-limits";
+import { configuredMediaWorker } from './media-worker/client';
 
 const exec = promisify(execFile);
 const animation = join(filesFolder, 'animation.mp4');
@@ -33,7 +34,7 @@ async function duration(path: string, stream: string, signal: AbortSignal) {
   return seconds;
 }
 
-@Service()
+@Service({ factory: () => configuredMediaWorker() ?? new FfmpegService() })
 export default class FfmpegService implements IVideoService {
   async createVideo(audio: string, image: string, output: string, signal: AbortSignal): Promise<number> {
     const work = await mkdtemp(join(dirname(output), 'encode-'));

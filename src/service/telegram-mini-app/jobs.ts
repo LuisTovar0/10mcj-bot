@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tempFolder } from '../../config/constants';
 import { VideoInputError } from '../interfaces/i-video.service';
 import { uploadLimitBytes } from '../media-limits';
+import { MediaWorkerError } from '../media-worker/client';
 import { AudioDeliveryUncertain, type prepareAudio } from '../meditation-workflows/audio';
 import { MeditationError } from '../meditations/meditation';
 import BotError from '../telegram-bot/bot-error';
@@ -33,7 +34,7 @@ interface Entry {
 
 export function publicError(error: unknown, action?: MiniAppJobKind | PublisherAction) {
   if (error instanceof MiniAppError || error instanceof MeditationError || error instanceof BotError ||
-      error instanceof VideoInputError) return error.message;
+      error instanceof VideoInputError || error instanceof MediaWorkerError) return error.message;
   const { code, signal, name } = (error ?? {}) as { code?: string | number; signal?: string; name?: string };
   const timeout = name === 'TimeoutError' || code === 'ETIMEDOUT';
   const interrupted = signal === 'SIGKILL' || code === 137 || code === 'ENOMEM';

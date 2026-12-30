@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { codexCredentials } from '../../config/codex';
 import { tempFolder } from '../../config/constants';
+import { configuredMediaWorker, type MediaWorkerClient, MediaWorkerError } from '../media-worker/client';
 import { CodexThumbnailCli } from '../thumbnail/providers/codex-thumbnail-cli';
 import { isChatGptLoginCache } from '../thumbnail/providers/codex-thumbnail.service';
 import { type Choice, MeditationError } from './meditation';
@@ -119,11 +120,14 @@ export function selectedEmojiOptions(result: unknown): string[] {
 
 export class TagSuggestions {
   private transcribing = false;
+  private readonly worker?: MediaWorkerClient;
   private readonly cli?: CodexThumbnailCli;
   readonly transcriptEnabled: boolean;
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
-    this.transcriptEnabled = this.canTranscribe();
+    this.worker = configuredMediaWorker(env);
+    this.transcriptEnabled = !!this.worker || this.canTranscribe();
+    if (this.worker) return;
     const { authJson: auth, apiKey } = codexCredentials(env);
     if (auth && !apiKey?.trim() && isChatGptLoginCache(auth)) {
       const executable = which('codex', { PATH: env.PATH });
@@ -142,7 +146,7 @@ export class TagSuggestions {
   }
 
   get textEnabled() {
-    return !!this.cli;
+    return this.worker?.textEnabled ?? !!this.cli;
   }
 
   get enabled() {
@@ -154,6 +158,7 @@ export class TagSuggestions {
     if (this.transcribing) throw new MeditationError('busy');
     this.transcribing = true;
     try {
+      if (this.worker) return await this.worker.transcript(bytes, signal);
       return await mediaDirectory(async dir => {
         const wav = join(dir, 'audio.wav');
         const output = join(dir, 'transcript');
@@ -169,7 +174,7 @@ export class TagSuggestions {
     } catch (error) {
       if (signal.aborted && signal.reason?.name === 'TimeoutError') throw new MeditationError('transcriptTimeout');
       signal.throwIfAborted();
-      if (error instanceof MeditationError) throw error;
+      if (error instanceof MeditationError || error instanceof MediaWorkerError) throw error;
       throw new MeditationError('transcript');
     } finally {
       this.transcribing = false;
@@ -202,6 +207,10 @@ export class TagSuggestions {
 
   tags(transcript: string, catalog: Choice[], signal: AbortSignal): Promise<Choice[]> {
     if (!catalog.length) throw new MeditationError('tags');
+    if (this.worker) {
+      if (!this.textEnabled) throw new MeditationError('tags');
+      return this.worker.tags(transcript, catalog, signal).then(result => tagsFrom(result, catalog));
+    }
     return this.structured('ids', { type: 'array', items: { type: 'string', enum: catalog.map(tag => tag.id) } },
         {
           catalog, transcript,
@@ -211,6 +220,10 @@ export class TagSuggestions {
   }
 
   emojis(title: string, transcript: string, signal: AbortSignal): Promise<string[]> {
+    if (this.worker) {
+      if (!this.textEnabled) throw new MeditationError('emojis');
+      return this.worker.emojis(title, transcript, signal).then(selectedEmojiOptions);
+    }
     return this.structured('emojis', { type: 'array', items: { type: 'string' } }, { title, transcript },
         `${ transcriptGuidance } Use the title to interpret ambiguous passages. If the transcript is too unclear to identify a specific subject, ` +
         'use the broader theme supported by the title and any coherent passages. ' +
