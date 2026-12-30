@@ -12,6 +12,7 @@ import { invalid, maxUploadBytes, mediaFile, readInput, stringField } from '../t
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type AiThumbnailService from '../thumbnail/ai-thumbnail.service';
 import { type CoverDetails, mediaDeadline } from './client';
+import { maxMediaRequests, MediaQueue } from './queue';
 
 interface Services {
   suggestions: Pick<TagSuggestions, 'transcript' | 'tags' | 'emojis'>;
@@ -107,6 +108,8 @@ async function processMedia(action: string, request: Request, services: Services
 
 export function serveMediaWorker(services: Services, token: string, port: number, hostname = '127.0.0.1') {
   const expected = Buffer.from(`Bearer ${ token }`);
+  const media = new MediaQueue();
+  const text = new MediaQueue();
   let active = 0;
   return serve({
     hostname, port, maxRequestBodySize: maxUploadBytes, idleTimeout: 60,
@@ -117,14 +120,17 @@ export function serveMediaWorker(services: Services, token: string, port: number
       if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) return new Response(null, { status: 401 });
       const match = /^\/v1\/(transcript|video|cover|tags|emojis)$/.exec(path);
       if (!match || request.method !== 'POST') return new Response(null, { status: 404 });
-      if (active >= 6) return new Response(null, { status: 429 });
+      if (active >= maxMediaRequests) return new Response(null, { status: 429 });
       // Fly counts the in-flight request until rendering finishes, even if the Mini App is closed.
       server.timeout(request, 0);
       const action = match[1];
+      const queue = action === 'tags' || action === 'emojis' ? text : media;
       active++;
       const started = Date.now();
       try {
-        return await processMedia(action, request, services);
+        // Enforce limits here too, including direct requests and jobs draining after a disconnect.
+        // Do not decode uploads or start the processing timeout while waiting.
+        return await queue.run(request.signal, () => processMedia(action, request, services));
       } catch (error) {
         if (error instanceof MiniAppError || error instanceof SyntaxError) return new Response(null, { status: 400 });
         if (error instanceof MeditationError) return Response.json({ kind: error.kind }, { status: 422 });

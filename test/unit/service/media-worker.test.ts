@@ -8,6 +8,7 @@ import { VideoInputError } from '../../../src/service/interfaces/i-video.service
 import {
   configuredMediaWorker, type MediaWorkerClient, MediaWorkerError,
 } from '../../../src/service/media-worker/client';
+import { MediaQueue, MediaQueueFull, type QueueProgress } from '../../../src/service/media-worker/queue';
 import { serveMediaWorker } from '../../../src/service/media-worker/server';
 import { TagSuggestions } from '../../../src/service/meditations/media';
 import { MeditationError } from '../../../src/service/meditations/meditation';
@@ -98,6 +99,85 @@ describe('Private media worker', function () {
     assert.equal(other.status, 404);
     const denied = new TagSuggestions({ ...env, MEDIA_WORKER_TOKEN: 'a'.repeat(64) });
     await assert.rejects(denied.transcript(audio, signal), MediaWorkerError);
+  });
+
+  it('limits the worker to one media job and one text job, including requests from independent clients', async () => {
+    const other = configuredMediaWorker(env)!;
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const tagging = Promise.withResolvers<void>();
+    const releaseTags = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    services.suggestions.transcript = async () => {
+      calls.push('transcript');
+      started.resolve();
+      await finish.promise;
+      return 'paz';
+    };
+    services.suggestions.tags = async () => {
+      calls.push('tags');
+      tagging.resolve();
+      await releaseTags.promise;
+      return catalog;
+    };
+    services.suggestions.emojis = async () => {
+      calls.push('emojis');
+      return options;
+    };
+    const create = services.renderer.createVideo;
+    services.renderer.createVideo = async (...args) => {
+      calls.push('video');
+      return create(...args);
+    };
+    const source = join(directory, 'audio');
+    const image = join(directory, 'photo');
+    await writeFile(source, audio);
+    await writeFile(image, photo);
+    const transcript = worker.transcript(audio, signal);
+    await started.promise;
+    const video = other.createVideo(source, image, join(directory, 'output'), signal);
+    const tags = worker.tags('paz', catalog, signal);
+    await tagging.promise;
+    const emojis = other.emojis('Fé', 'paz', signal);
+    try {
+      await Bun.sleep(50);
+      assert.deepEqual(calls, [ 'transcript', 'tags' ]);
+      releaseTags.resolve();
+      await Promise.all([ tags, emojis ]);
+      assert.deepEqual(calls, [ 'transcript', 'tags', 'emojis' ]);
+    } finally {
+      releaseTags.resolve();
+      finish.resolve();
+    }
+    assert.deepEqual(await Promise.all([ transcript, video ]), [ 'paz', 12.35 ]);
+    assert.equal(calls.at(-1), 'video');
+  });
+
+  it('bounds the queue, skips cancelled requests and releases a failed job in FIFO order', async () => {
+    const queue = new MediaQueue();
+    const release = Promise.withResolvers<void>();
+    const started: number[] = [];
+    const progress: QueueProgress[] = Array.from({ length: 6 }, () => ({}));
+    const cancel = new AbortController();
+    const jobs = progress.map((view, index) => queue.run(index === 2 ? cancel.signal : signal, async () => {
+      started.push(index);
+      assert.equal(view.queuePosition, undefined);
+      if (!index) await release.promise;
+      if (index === 1) throw new Error('test failure');
+    }, view));
+    const results = Promise.allSettled(jobs);
+    await assert.rejects(queue.run(signal, async () => {}), MediaQueueFull);
+    assert.deepEqual(progress.map(p => p.queuePosition), [ undefined, 1, 2, 3, 4, 5 ]);
+    cancel.abort();
+    await assert.rejects(jobs[2], { name: 'AbortError' });
+    assert.deepEqual(progress.map(p => p.queuePosition), [ undefined, 1, undefined, 2, 3, 4 ]);
+    assert.deepEqual(started, [ 0 ]);
+    release.resolve();
+    assert.deepEqual((await results).map(r => r.status), [
+      'fulfilled', 'rejected', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled',
+    ]);
+    assert.deepEqual(started, [ 0, 1, 3, 4, 5 ]);
+    assert.ok(progress.every(p => p.queuePosition === undefined));
   });
 
   it('shares the transcription slot, keeps text selections validated and preserves safe failures', async () => {
