@@ -15,6 +15,7 @@ NODE_ENV = "production"
 RUNNING_ENV = "production"
 DB_TYPE = "mongodb"
 PORT = "15000"
+MEDIA_WORKER_URL = "http://10mcj-bot-media.flycast"
 
 [processes]
 bot = "bun build/app.js"
@@ -44,5 +45,5 @@ processes = ["bot"]
 [[vm]]
 cpu_kind = "shared"
 cpus = 1
-memory = "1gb"
+memory = "512mb"
 processes = ["bot"]

@@ -1,0 +1,51 @@
+app = "10mcj-bot-media"
+primary_region = "cdg"
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
+
+[build]
+dockerfile = "Dockerfile"
+
+[env]
+NODE_ENV = "production"
+PORT = "15000"
+
+[processes]
+media = "bun build/media-worker.js"
+
+# Only allocate a private Flycast IPv6 address for this app.
+[http_service]
+internal_port = 15000
+force_https = false
+auto_start_machines = true
+auto_stop_machines = "stop"
+min_machines_running = 0
+processes = ["media"]
+
+[http_service.concurrency]
+type = "requests"
+soft_limit = 6
+hard_limit = 8
+
+[http_service.http_options]
+# A transcription can run for 25 minutes without writing response bytes.
+idle_timeout = 1800
+
+[[http_service.checks]]
+method = "GET"
+path = "/health"
+interval = "15s"
+timeout = "5s"
+grace_period = "10s"
+
+[[restart]]
+policy = "on-failure"
+processes = ["media"]
+
+[[vm]]
+cpu_kind = "shared"
+cpus = 2
+memory = "2gb"
+# Keep the CLI's refreshed login across daily stops. A deployment applies a new secret.
+persist_rootfs = "restart"
+processes = ["media"]

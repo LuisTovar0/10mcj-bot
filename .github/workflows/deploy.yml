@@ -33,8 +33,25 @@ jobs:
           persist-credentials: false
       - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200
         with:
-          version: 0.5.1
-      - name: Deploy one worker
+          version: 0.5.44
+      - name: Deploy the private media worker
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_MEDIA_API_TOKEN }}
+        run: |
+          FLY_CONFIG_DIR="$HOME/.fly-account3" flyctl ips list --app 10mcj-bot-media --json |
+            jq -e 'length == 1 and .[0].Type == "private_v6"' >/dev/null
+          FLY_CONFIG_DIR="$HOME/.fly-account3" flyctl deploy --config fly.media.toml --app 10mcj-bot-media \
+            --local-only --depot=false --no-public-ips --ha=false --dns-checks=false --yes
+          status=$(FLY_CONFIG_DIR="$HOME/.fly-account3" flyctl status --app 10mcj-bot-media --json)
+          worker=$(echo "$status" | jq -e '
+            .Machines | if length == 1 and .[0].config.metadata.fly_process_group == "media"
+            then .[0] else error("Expected one private media worker") end
+          ')
+          if [ "$(echo "$worker" | jq -r '.state')" = "stopped" ]; then
+            FLY_CONFIG_DIR="$HOME/.fly-account3" flyctl machine start "$(echo "$worker" | jq -r '.id')" \
+              --app 10mcj-bot-media --wait
+          fi
+      - name: Deploy the polling bot
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: >-
