@@ -212,7 +212,7 @@ describe("[Unit] HTTP server", () => {
       const memberMenu = memberPage.getByRole('navigation', { name: 'Ferramentas' });
       await memberMenu.waitFor();
       assert.deepEqual((await memberMenu.getByRole('button').allTextContents()).map(label => label.trim()), [
-        'Preparar mensagens', 'Resultados',
+        'Histórico', 'Preparar mensagens',
       ]);
       assert.equal(memberPage.url(), appUrl + '/audio' + memberLaunch);
       assert.equal(await memberPage.getByRole("banner").innerText(), "10 Minutos com Jesus");
@@ -335,7 +335,7 @@ describe("[Unit] HTTP server", () => {
         has: page.getByRole('heading', { name: heading, exact: true }),
       });
       const openResult = async (heading: string, media: 'img' | 'video' | 'audio') => {
-        await checkView('Resultados');
+        await checkView('Histórico');
         const article = result(heading);
         await article.getByRole('button', { name: 'Abrir resultado' }).click().catch(async error => {
           throw new Error(`The app could not open ${ heading }.\n${ await page.locator('main').innerText() }`, { cause: error });
@@ -345,7 +345,7 @@ describe("[Unit] HTTP server", () => {
       };
       await menu.waitFor();
       assert.deepEqual((await menu.getByRole('button').allTextContents()).map(label => label.trim()), [
-        'Preparar mensagens', 'Meditações do site', 'Criar capa com IA', 'Criar vídeo', 'Resultados',
+        'Meditações do site', 'Criar capa com IA', 'Criar vídeo', 'Histórico', 'Preparar mensagens',
       ]);
       await openTool('Preparar mensagens');
       await button('Colar texto completo').click();
@@ -429,7 +429,7 @@ describe("[Unit] HTTP server", () => {
       await button('Confirmar publicação').click();
       await page.getByText('Áudio publicado no canal meditations.').waitFor();
       assert.equal(await button('Publicar no canal').count(), 0);
-      await switchTool('Resultados');
+      await switchTool('Histórico');
       await openResult('Pré-visualização do áudio', 'audio');
       assert.match(await result('Pré-visualização do áudio').innerText(), /Uma manhã nova/);
       assert.equal(await button('Publicar no canal').count(), 0);
@@ -498,7 +498,7 @@ describe("[Unit] HTTP server", () => {
       releaseVideo.resolve();
       await button('Criar vídeo').and(page.locator(':enabled')).waitFor();
       assert.ok(await heading('Criar vídeo').isVisible(), 'A late response must not redirect a new visit to the same tool');
-      await switchTool('Resultados');
+      await switchTool('Histórico');
       await openResult('Vídeo', 'video');
       const video = result('Vídeo');
       const retryVideo = video.getByRole('button', { name: 'Tentar envio novamente' });
@@ -622,7 +622,7 @@ describe("[Unit] HTTP server", () => {
       await page.getByLabel('Áudio em MP3').setInputFiles(audioFile);
       await button('Sugerir etiquetas').click();
       await page.getByRole('progressbar', { name: 'A enviar pedido' }).waitFor();
-      await switchTool('Resultados');
+      await switchTool('Histórico');
       releaseFailure.resolve();
       const failure = page.getByRole('alert').filter({ hasText: 'Já está a decorrer uma transcrição.' });
       await failure.waitFor();
@@ -650,13 +650,13 @@ describe("[Unit] HTTP server", () => {
 
       await page.reload();
       await menu.waitFor();
-      await openTool('Resultados');
+      await openTool('Histórico');
       await result('Sugestões de etiquetas').getByText('Oração', { exact: true }).waitFor();
 
       process.env.PODCAST_LABEL = 'Publicação áudio';
       await page.reload();
       await menu.waitFor();
-      await openTool('Resultados');
+      await openTool('Histórico');
       await openMeditationAction('Próximas meditações');
       await checkStatuses('Publicação áudio');
       await findByDate();

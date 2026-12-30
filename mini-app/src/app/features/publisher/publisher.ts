@@ -63,7 +63,7 @@ const labels: Record<Exclude<PublisherAction, "emojis">, string> = {
   audio: "MP3 enviado para a tua conversa privada.",
   photo: "Imagem enviada para a tua conversa privada.",
   transcript: "Transcrição concluída.", tags: "Etiquetas selecionadas.", image: "Imagem selecionada.",
-  video: "Consulta o estado do vídeo em Resultados.",
+  video: "Consulta o estado do vídeo no Histórico.",
   cms: "Meditação publicada no site.", podcast: "Episódio publicado.", telegram: "Áudio publicado no canal.",
 };
 const activityLabels: Record<PublisherAction, string> = {
@@ -778,7 +778,7 @@ export class Publisher {
       if (job?.error) return { kind: "message", text: job.error, error: true };
       if (job?.state === "cancelled") return { kind: "message", text: "Vídeo cancelado." };
       if (job?.state === "ready" && [ "chat-unavailable", "failed", "uncertain" ].includes(job.delivery ?? "")) {
-        return { kind: "message", text: "Vídeo pronto. Abre Resultados para ver o ficheiro e o estado do envio." };
+        return { kind: "message", text: "Vídeo pronto. Abre o Histórico para ver o ficheiro e o estado do envio." };
       }
     }
     if (result.state === "running") return { kind: "running", label, cancelId: result.cancelId };

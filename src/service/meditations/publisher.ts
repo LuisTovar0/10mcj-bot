@@ -567,7 +567,7 @@ export class MeditationPublisher {
   private async completeVideo(draft: StoredDraft, job: MiniAppJob) {
     const ready = job.state === 'ready';
     const message = ready
-        ? job.delivery === 'sent' ? 'Vídeo enviado no Telegram.' : 'Vídeo pronto. Consulta o estado do envio em Resultados.'
+        ? job.delivery === 'sent' ? 'Vídeo enviado no Telegram.' : 'Vídeo pronto. Consulta o estado do envio no Histórico.'
         : job.error ?? (job.state === 'cancelled' ? 'Vídeo cancelado.' : 'Não foi possível gerar o vídeo.');
     await this.store.set(draft, {
       'actions.video': {

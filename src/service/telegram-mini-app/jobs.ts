@@ -89,7 +89,7 @@ export class MiniAppJobs {
     const live = [ ...this.entries.values() ].filter(e => this.live(e));
     const running = live.filter(e => e.view.state === 'running' || e.view.delivery === 'pending');
     if (running.filter(e => e.owner === owner).length >= 2)
-      throw new MiniAppError(429, 'Já tens duas tarefas em curso em Resultados. Tenta novamente quando uma terminar.');
+      throw new MiniAppError(429, 'Já tens duas tarefas em curso. Consulta o Histórico e tenta novamente quando uma terminar.');
     if (running.length >= 6)
       throw new MiniAppError(429, 'O servidor está ocupado com outras tarefas. Tenta novamente daqui a pouco.');
     // Reserve room for the largest possible result before spending a generation slot.

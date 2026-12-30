@@ -19,7 +19,7 @@ If you switch tools, return to **Preparar mensagens** to continue. Choose **Nova
 to start again.
 
 Editors can also create covers and videos and manage website meditations, depending on the bot’s
-configuration. **Resultados** shows recent jobs from all tools. Use it to check progress and
+configuration. **Histórico** shows recent jobs from all tools. Use it to check progress and
 delivery or reopen a file. In-app files are available for one hour after completion while the
 worker is running. Up to two jobs per person can run at once, including pending Telegram
 deliveries. Each cancellable task has its own cancel button. In chat, finish or cancel the current
