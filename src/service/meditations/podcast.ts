@@ -62,6 +62,23 @@ function titleHasDate(title: string, date: string) {
 }
 
 const episodeTags = [ 'meditation', 'spirituality', 'Jesus', 'prayer', 'Christianity' ];
+const episodeDescription = `📲 App 10 Minutos com Jesus. Disponível em:
+🍎 App Store - https://tinyurl.com/10mcj-ios
+👾 Google Play - https://tinyurl.com/10mcj-android
+
+Subscreve aqui: https://youtube.com/@10minuteswithjesus10minutoscon?si=5XIkyM3ytNs-ZRGR
+
+🎙️ Segue-nos no teu serviço habitual de podcast:
+🟢 Spotify: https://spoti.fi/3bb5Edp
+🟡 Google Podcast: https://bit.ly/2Ny0S1r
+🟣 Apple Podcast: https://apple.co/3aqxYt6
+🟠 iVoox: https://bit.ly/2ZmpA7t
+
+📩 Recebe uma mensagem com a Meditação via:
+🟢 WhatsApp: http://dozz.es/10mjp
+🔵 Telegram: https://t.me/dezmincomjesus
+
+🌐 +Info: http://10minutoscomjesus.org`;
 
 function httpsUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return;
@@ -270,9 +287,9 @@ export class PodcastClient implements PodcastProvider {
       };
       await checkedAvailability();
       const { data: program } = await readJson(await this.page(api('programs/' + this.program), signal));
-      if (String(program?.id) !== this.program || typeof program.description !== 'string' || !program.description.trim() ||
+      if (String(program?.id) !== this.program ||
           ![ program.languageId, program.genderId, program.subcategoryId ].every(value => /^\d+$/.test(String(value))))
-        throw publicationError('Não foi possível obter a descrição e as definições do programa.');
+        throw publicationError('Não foi possível obter as definições do programa.');
       const scheduleDate = initialSchedule ? formatProviderDate(initialSchedule,
           (await readJson(await this.page(api('users/me'), signal))).data?.timeZone) : undefined;
       const { data: target } = await readJson(await this.request(api('audios/upload/presigned-url'), {
@@ -306,7 +323,7 @@ export class PodcastClient implements PodcastProvider {
       await authorize();
       const scheduledAt = currentSchedule();
       const episode = {
-        programId: program.id, title: podcastTitle(input.date, input.title), description: program.description,
+        programId: program.id, title: podcastTitle(input.date, input.title), description: episodeDescription,
         languageId: program.languageId, genderId: program.genderId, subcategoryId: program.subcategoryId,
         uploadReference: receipt.ref, uploadExtension: receipt.ext, uploadServer: receipt.server,
         fileName: receipt.name,

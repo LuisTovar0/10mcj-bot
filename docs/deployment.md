@@ -134,8 +134,8 @@ an existing Fly deployment, set `PODCAST_COOKIE` on the bot app. Once the new de
 is healthy and episode checks work, remove the legacy email and password secrets.
 `PODCAST_LABEL` controls the name shown to meditation editors and defaults to **Podcast**.
 
-Podcast publishing uses the Portuguese program's description, genre, language, and
-category from the creator account. The application uses the configured creator and API
+New iVoox episodes use the standard **10 Minutos com Jesus** description.
+The bot reads the program's genre, language, and category from iVoox. It uses the configured creator and API
 origins to derive the sibling files host. Set `PODCAST_UPLOAD_URL` to the full HTTPS
 audio registration endpoint if that host differs. Scheduled episodes require a
 publishing plan that supports scheduling.

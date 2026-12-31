@@ -219,7 +219,7 @@ describe('Podcast publishing', () => {
     assert.equal(await client.dateOccupied(record.date), null);
   });
 
-  it('uploads both assets, checks the date again and sends the schedule in the account timezone', async () => {
+  it('uploads both assets and sends the standard description and schedule', async () => {
     const calls: string[] = [];
     let createBody: Record<string, unknown> | undefined;
     let occupied: boolean | null = false;
@@ -231,7 +231,7 @@ describe('Podcast publishing', () => {
         case '/v1/private/programs/123':
           return Response.json({
             data: {
-              id: 123, description: 'Descrição do programa', languageId: 3, genderId: 1, subcategoryId: 2,
+              id: 123, languageId: 3, genderId: 1, subcategoryId: 2,
             },
           });
         case '/v1/private/users/me':
@@ -280,7 +280,25 @@ describe('Podcast publishing', () => {
     assert.deepEqual(result, { scheduledAt: '2099-07-13T23:00:00.000Z' });
     assert.equal(createBody?.scheduleDate, '2099-07-14 01:00:00');
     assert.equal(createBody?.title, '14-07-99 Graça original. 10 Minutos com Jesus');
-    assert.equal(createBody?.description, 'Descrição do programa');
+    assert.equal(createBody?.description, [
+      '📲 App 10 Minutos com Jesus. Disponível em:',
+      '🍎 App Store - https://tinyurl.com/10mcj-ios',
+      '👾 Google Play - https://tinyurl.com/10mcj-android',
+      '',
+      'Subscreve aqui: https://youtube.com/@10minuteswithjesus10minutoscon?si=5XIkyM3ytNs-ZRGR',
+      '',
+      '🎙️ Segue-nos no teu serviço habitual de podcast:',
+      '🟢 Spotify: https://spoti.fi/3bb5Edp',
+      '🟡 Google Podcast: https://bit.ly/2Ny0S1r',
+      '🟣 Apple Podcast: https://apple.co/3aqxYt6',
+      '🟠 iVoox: https://bit.ly/2ZmpA7t',
+      '',
+      '📩 Recebe uma mensagem com a Meditação via:',
+      '🟢 WhatsApp: http://dozz.es/10mjp',
+      '🔵 Telegram: https://t.me/dezmincomjesus',
+      '',
+      '🌐 +Info: http://10minutoscomjesus.org',
+    ].join('\n'));
     assert.deepEqual(createBody?.tags, [ 'meditation', 'spirituality', 'Jesus', 'prayer', 'Christianity' ]);
     assert.ok(calls.lastIndexOf('GET /v1/private/audios') > calls.indexOf('POST /v1/private/image-file-upload'));
     assert.equal(calls.at(-1), 'POST /v1/private/audios');
