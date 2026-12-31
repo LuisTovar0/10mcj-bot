@@ -62,10 +62,18 @@ commands use the same formatter, media generators, cover preferences, quotas and
 Web uploads and form drafts are independent of active chat conversations.
 
 Each chat has one interactive workflow. The Mini App tracks submissions per action and
-keeps uploads active across tool changes. The worker admits two general jobs per user
-and six overall, including pending deliveries. The publisher tracks actions separately
-by editor and draft. A publisher video joins the general jobs once rendering starts.
-Both interfaces share the cover, video and transcription capacity limits.
+keeps uploads active across tool changes. The bot admits three history jobs per user
+and eight overall. Within those limits, videos, covers and tag suggestions from audio
+can occupy at most two slots per user and six overall. Pending deliveries count under
+the original job type, including retries. The publisher tracks actions separately by
+editor and draft. A publisher video enters history once, before it waits to render.
+
+The Mini App and publisher share separate FIFO queues for covers and for video
+rendering and transcription. A tag request releases the transcription slot before
+looking up tags and joining the text queue. An existing transcript skips that step.
+The shared `TagSuggestions` service serializes Codex tags and emojis from chat and
+the Mini App. A waiting job stays in the `running` state with a one-based
+`queuePosition` for its current queue. The field clears when that stage starts.
 
 Publisher edits use an optimistic revision. A separate version increments for every
 draft update, including task progress, so late HTTP responses cannot replace newer

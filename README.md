@@ -21,8 +21,11 @@ to start again.
 Editors can also create covers and videos and manage website meditations, depending on the bot’s
 configuration. **Histórico** shows recent jobs from all tools. Use it to check progress and
 delivery or reopen a file. In-app files are available for one hour after completion while the
-worker is running. Up to two jobs per person can run at once, including pending Telegram
-deliveries. Each cancellable task has its own cancel button. In chat, finish or cancel the current
+worker is running. Each person can have up to three jobs in **Histórico** in progress,
+including pending Telegram deliveries. Up to two can be videos, AI covers or tag suggestions
+from audio. For example, you can prepare an audio preview while a video and a cover are
+being generated. The position shown beside a waiting task counts only the tasks in its
+current queue. Each cancellable task has its own cancel button. In chat, finish or cancel the current
 conversation before starting another. Chat commands like `/cancel` only affect the chat.
 
 Use `/pt` to see the general and meditation commands available to you,

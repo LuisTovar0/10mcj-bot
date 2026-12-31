@@ -18,17 +18,27 @@ on one thread and FFmpeg uses two threads for its video encoder.
 
 ## Concurrent media jobs
 
-The Mini App and publisher share a first-in, first-out queue for transcription,
-video and AI covers. A request for tags that needs a transcript uses the same queue.
-One job runs and up to five wait. Editors see their current position among waiting
-jobs and can cancel before work starts. A full queue asks the editor to retry later.
-Existing per-editor limits and draft conflicts still apply.
+The bot runs three independent first-in, first-out queues. Each runs one task and
+allows up to five to wait. A video, a cover and an emoji request can run together.
+
+| Queue | Operations |
+|---|---|
+| Media | Video rendering and transcription for the Mini App and publisher |
+| Image | AI covers for the Mini App and publisher |
+| Text | Codex tag and emoji generation across the Mini App, publisher and Telegram chat |
+
+Tag suggestions from audio leave the media queue as soon as transcription finishes.
+Editors can see their position change when they join the text queue and cancel while
+waiting. A full queue asks the editor to retry later. The bot separately caps history
+jobs at three per editor and eight overall, including pending deliveries. Videos,
+covers and tag suggestions from audio can use two per editor and six overall.
+Draft conflicts and temporary storage limits still apply.
 
 The bot stages waiting uploads in private temporary files and reads draft media from
-GridFS when processing starts. Waiting for the bot queue does not consume generation
-time or reserve an image or video quota slot. The worker runs one transcription or
-video render at a time and admits up to six requests. The bot runs one Codex cover
-job and one Codex text request (tags or emojis) at a time across Telegram and the Mini App.
+GridFS when processing starts. Waiting for the media or image queue does not consume
+generation time or reserve an image or video quota slot. The private worker independently
+runs one transcription or video render at a time and admits up to six requests.
+Chat commands still share the bot's cover, video and transcription busy checks.
 
 Queue positions are held in memory. Deploy between jobs because a restart can interrupt
 waiting and active work. The bot never automatically replays an interrupted request.
