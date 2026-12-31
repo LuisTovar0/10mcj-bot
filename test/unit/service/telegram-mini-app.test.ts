@@ -50,9 +50,9 @@ describe('[Unit] Mini App workflow API', () => {
     return fetch(new URL('/mini-app/api/' + path, server.url), { method: options.method ?? 'POST', headers, body });
   }
 
-  async function job(id: string) {
+  async function job(id: string, owner = testEditor) {
     for (let i = 0; i < 200; i++) {
-      const current: MiniAppJob = await (await request('jobs/' + id, undefined, { method: 'GET' })).json();
+      const current: MiniAppJob = await (await request('jobs/' + id, undefined, { id: owner, method: 'GET' })).json();
       if (current.state !== 'running' && current.delivery !== 'pending') return current;
       await delay(5);
     }
@@ -354,7 +354,7 @@ describe('[Unit] Mini App workflow API', () => {
     assert.deepEqual(fixture.services.jobs.list(testEditor), []);
   });
 
-  it('admits two independent jobs per owner and six overall, and releases only the cancelled slot', async () => {
+  it('admits two heavy jobs per owner and six overall, and releases only the cancelled slot', async () => {
     const jobs = fixture.services.jobs;
     const start = (owner: number, kind: 'cover' | 'meditations/suggest') =>
         jobs.start(owner, kind, randomUUID(), async (_, signal) => {
@@ -363,9 +363,9 @@ describe('[Unit] Mini App workflow API', () => {
         });
     const first = start(testEditor, 'cover');
     const other = start(testEditor, 'meditations/suggest');
-    assert.throws(() => start(testEditor, 'cover'), { status: 429 });
+    assert.throws(() => start(testEditor, 'cover'), { status: 429, message: /duas tarefas/ });
     for (const owner of [ 11, 12, 13, 14 ]) start(owner, 'cover');
-    assert.throws(() => start(15, 'cover'), { status: 429 });
+    assert.throws(() => start(15, 'cover'), { status: 429, message: /seis tarefas/ });
     assert.throws(() => jobs.cancel(11, first.id), { status: 404 });
     jobs.cancel(testEditor, first.id);
     assert.equal((await job(first.id)).state, 'cancelled');
@@ -377,7 +377,67 @@ describe('[Unit] Mini App workflow API', () => {
     await job(other.id);
   });
 
-  it('runs a cover during video rendering and shares the cover queue with publisher requests', async () => {
+  it('checks capacity before a video delivery retry and preserves the retry when busy', async () => {
+    const { jobs } = fixture.services;
+    let attempts = 0;
+    const video = jobs.start(testEditor, 'video', randomUUID(), async () => ({
+      deliver: async () => { if (!attempts++) throw new TelegramChatUnavailable(); },
+    }));
+    assert.equal((await job(video.id)).delivery, 'chat-unavailable');
+    const hold = Promise.withResolvers<void>();
+    const covers = [ 1, 2 ].map(() => jobs.start(testEditor, 'cover', randomUUID(), async () => {
+      await hold.promise;
+      return {};
+    }));
+    try {
+      assert.throws(() => jobs.retryDelivery(testEditor, video.id), { status: 429 });
+      assert.equal(attempts, 1);
+    } finally {
+      hold.resolve();
+      await Promise.all(covers.map(item => job(item.id)));
+    }
+    jobs.retryDelivery(testEditor, video.id);
+    assert.equal((await job(video.id)).delivery, 'sent');
+    assert.equal(attempts, 2);
+  });
+
+  it('reserves two direct slots at six heavy jobs and counts pending deliveries by their original kind', async () => {
+    const { jobs } = fixture.services;
+    fixture.services.lists.canEditUser = async () => true;
+    const hold = Promise.withResolvers<void>();
+    const delivering = Promise.withResolvers<void>();
+    const pending = jobs.start(testEditor, 'video', randomUUID(), async () => ({
+      deliver: async () => {
+        delivering.resolve();
+        await hold.promise;
+      },
+    }));
+    await delivering.promise;
+    const start = (owner: number, kind: MiniAppJob['kind']) => jobs.start(owner, kind, randomUUID(), async () => {
+      await hold.promise;
+      return {};
+    });
+    try {
+      assert.equal(pending.delivery, 'pending');
+      start(testEditor, 'cover');
+      assert.throws(() => start(testEditor, 'video'), { status: 429, message: /duas tarefas/ });
+      for (const owner of [ 11, 12, 13, 14 ]) start(owner, 'video');
+      assert.throws(() => start(15, 'meditations/suggest'), { status: 429, message: /seis tarefas/ });
+      assert.equal(start(testEditor, 'audio/preview').state, 'running');
+      assert.throws(() => start(testEditor, 'publish'), { status: 429, message: /três tarefas/ });
+      assert.equal(start(15, 'meditations/audio').state, 'running');
+      assert.throws(() => start(16, 'meditations/create'), { status: 429, message: /oito tarefas/ });
+    } finally {
+      hold.resolve();
+      for (const owner of [ testEditor, 11, 12, 13, 14, 15 ]) {
+        for (const item of jobs.list(owner)) {
+          assert.equal((await job(item.id, owner)).state, 'ready');
+        }
+      }
+    }
+  });
+
+  it('runs a cover and an audio preview during video rendering and shares the cover queue with publisher requests', async () => {
     const { jobs } = fixture.services;
     const hold = Promise.withResolvers<void>();
     const rendering = Promise.withResolvers<void>();
@@ -399,6 +459,10 @@ describe('[Unit] Mini App workflow API', () => {
     try {
       assert.equal(cover.queuePosition, undefined);
       await generating.promise;
+      const preview = jobs.start(testEditor, 'audio/preview', randomUUID(), async () => ({}));
+      assert.equal((await job(preview.id)).state, 'ready');
+      assert.equal(video.state, 'running');
+      assert.equal(cover.state, 'running');
       assert.equal(progress.queuePosition, 1);
       assert.equal(started, false);
     } finally {

@@ -38,6 +38,26 @@ interface Entry {
   publisher?: { draftId: string; onComplete: (job: MiniAppJob) => Promise<void> };
 }
 
+function mediaKind(kind: MiniAppJobKind) {
+  if (kind === 'meditations/suggest') return 'transcript';
+  if (kind === 'video' || kind === 'cover') return kind;
+}
+
+function checkCapacity(entries: Entry[], owner: number, kind: MiniAppJobKind) {
+  const running = entries.filter(e => e.view.state === 'running' || e.view.delivery === 'pending');
+  const own = running.filter(e => e.owner === owner);
+  if (own.length >= 3)
+    throw new MiniAppError(429, 'Já tens três tarefas em curso. Consulta o Histórico e aguarda que uma termine.');
+  if (running.length >= 8)
+    throw new MiniAppError(429, 'O servidor já tem oito tarefas em curso. Tenta novamente daqui a pouco.');
+  if (!mediaKind(kind)) return;
+  const heavy = running.filter(e => mediaKind(e.view.kind));
+  if (heavy.filter(e => e.owner === owner).length >= 2)
+    throw new MiniAppError(429, 'Já tens duas tarefas de vídeo, capa ou sugestões de etiquetas em curso. Aguarda que uma termine.');
+  if (heavy.length >= 6)
+    throw new MiniAppError(429, 'O servidor já tem seis tarefas de vídeo, capa ou sugestões de etiquetas em curso. Tenta mais tarde.');
+}
+
 export function publicError(error: unknown, action?: MiniAppJobKind | PublisherAction) {
   if (error instanceof MiniAppError || error instanceof MeditationError || error instanceof BotError ||
       error instanceof VideoInputError || error instanceof MediaWorkerError || error instanceof MediaQueueFull) return error.message;
@@ -143,11 +163,7 @@ export class MiniAppJobs {
     const existing = this.previous(owner, kind, key);
     if (existing) return existing;
     const live = [ ...this.entries.values() ].filter(e => this.live(e));
-    const running = live.filter(e => e.view.state === 'running' || e.view.delivery === 'pending');
-    if (running.filter(e => e.owner === owner).length >= 2)
-      throw new MiniAppError(429, 'Já tens duas tarefas em curso. Consulta o Histórico e tenta novamente quando uma terminar.');
-    if (running.length >= 6)
-      throw new MiniAppError(429, 'O servidor está ocupado com outras tarefas. Tenta novamente daqui a pouco.');
+    checkCapacity(live, owner, kind);
     // Reserve room for the largest possible result before spending a generation slot.
     const bytes = kind === 'audio/preview' ? audioBytes : kind === 'cover' ? 10_000_000 :
         kind === 'video' || kind === 'meditations/audio' ? 50 * 1024 * 1024 : 0;
@@ -158,7 +174,7 @@ export class MiniAppJobs {
     const id = randomUUID();
     const view: MiniAppJob = {
       id, kind, createdAt: this.now(), state: 'running', previewId,
-      cancellable: [ 'cover', 'video', 'meditations/suggest' ].includes(kind),
+      cancellable: !!mediaKind(kind),
     };
     const entry: Entry = {
       owner, key, bytes, view, dir: join(this.root, id), controller: new AbortController(), publisher,
@@ -176,10 +192,8 @@ export class MiniAppJobs {
         controller.signal.throwIfAborted();
         return work(dir, controller.signal);
       };
-      const result = view.kind === 'video' || view.kind === 'cover' || view.kind === 'meditations/suggest'
-          ? await this.runMedia(view.kind === 'meditations/suggest' ? 'transcript' : view.kind,
-              controller.signal, view, execute, uploads)
-          : await execute();
+      const kind = mediaKind(view.kind);
+      const result = kind ? await this.runMedia(kind, controller.signal, view, execute, uploads) : await execute();
       controller.signal.throwIfAborted();
       const { deliver, ...output }: JobOutput = 'generateTags' in result
           ? { tags: await result.generateTags(view) } : result;
@@ -243,7 +257,10 @@ export class MiniAppJobs {
     const { view, retryDelivery } = entry;
     if (view.kind !== 'video' || (!retryDelivery && view.delivery !== 'pending' && view.delivery !== 'sent'))
       throw new MiniAppError(409, 'Não é possível repetir este envio.');
-    if (retryDelivery) void this.deliver(entry, retryDelivery).then(() => this.complete(entry));
+    if (retryDelivery) {
+      checkCapacity([ ...this.entries.values() ], owner, view.kind);
+      void this.deliver(entry, retryDelivery).then(() => this.complete(entry));
+    }
     return view;
   }
 
