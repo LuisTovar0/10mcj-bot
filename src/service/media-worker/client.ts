@@ -1,14 +1,9 @@
 import { openAsBlob } from 'node:fs';
 import { rm, stat, writeFile } from 'node:fs/promises';
-import type { ThumbnailStyle } from '../../domain/thumbnail-style';
 import { type default as IVideoService, VideoInputError } from '../interfaces/i-video.service';
-import { type Choice, MeditationError } from '../meditations/meditation';
-import type { ThumbnailResult } from '../thumbnail/ai-thumbnail.service';
-import type { ThumbnailText } from '../thumbnail/interfaces/i-ai-thumbnail.provider';
-import { maxPhotoBytes, pngSignature } from '../thumbnail/thumbnail-job';
+import { MeditationError } from '../meditations/meditation';
 import { progressHeader, workerResult } from './progress';
 
-export type CoverDetails = ThumbnailText & { style: ThumbnailStyle };
 export const maxVideoBytes = 50 * 1024 * 1024;
 export const mediaDeadline = 25 * 60_000;
 
@@ -30,18 +25,16 @@ export function configuredMediaWorker(env: NodeJS.ProcessEnv = process.env) {
   const url = new URL(env.MEDIA_WORKER_URL);
   if (url.protocol !== 'http:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
       (env.FLY_APP_NAME && !url.hostname.endsWith('.flycast'))) throw new Error('Invalid MEDIA_WORKER_URL');
-  return new MediaWorkerClient(url.origin, workerToken(env), env.CODEX_ENABLED === 'true');
+  return new MediaWorkerClient(url.origin, workerToken(env));
 }
 
 export class MediaWorkerClient implements IVideoService {
-  constructor(private readonly origin: string, private readonly token: string, readonly textEnabled: boolean) {}
+  constructor(private readonly origin: string, private readonly token: string) {}
 
-  get state() { return this.textEnabled ? 'enabled' as const : 'disabled' as const; }
-
-  private async post(action: string, body: BodyInit, signal: AbortSignal) {
+  private async post(action: 'transcript' | 'video', body: BodyInit, signal: AbortSignal) {
     signal.throwIfAborted();
     try {
-      // One request owns the job for its entire lifetime. Never replay a generation or run it on the small bot.
+      // One request owns the job for its entire lifetime, including worker wake-up and queueing.
       const response = await workerResult(await fetch(`${ this.origin }/v1/${ action }`, {
         method: 'POST', body, signal: AbortSignal.any([ signal, AbortSignal.timeout(mediaDeadline) ]),
         headers: { authorization: `Bearer ${ this.token }`, [progressHeader]: '1' }, redirect: 'error', timeout: false,
@@ -68,31 +61,6 @@ export class MediaWorkerClient implements IVideoService {
     const text = (await response.json() as { transcript?: string }).transcript;
     if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw new MeditationError('transcript');
     return text;
-  }
-
-  async tags(transcript: string, catalog: Choice[], signal: AbortSignal) {
-    return (await this.post('tags', JSON.stringify({ transcript, catalog }), signal)).json();
-  }
-
-  async emojis(title: string, transcript: string, signal: AbortSignal) {
-    return (await this.post('emojis', JSON.stringify({ title, transcript }), signal)).json();
-  }
-
-  async cover(details: CoverDetails, photo: Buffer, signal: AbortSignal): Promise<ThumbnailResult> {
-    const form = new FormData();
-    form.set('details', JSON.stringify(details));
-    form.set('photo', new Blob([ new Uint8Array(photo) ]), 'photo');
-    const response = await this.post('cover', form, signal);
-    if (response.headers.get('content-type')?.startsWith('application/json')) {
-      const result = await response.json() as ThumbnailResult;
-      if (result.status === 'failed' && typeof result.message === 'string') return result;
-      throw new MediaWorkerError();
-    }
-    const quality = response.headers.get('x-cover-quality');
-    const png = Buffer.from(await response.arrayBuffer());
-    if ((quality !== 'accepted' && quality !== 'below-target' && quality !== 'unreviewed') ||
-        png.length > maxPhotoBytes || !png.subarray(0, 8).equals(pngSignature)) throw new MediaWorkerError();
-    return { status: 'ready', png, quality };
   }
 
   async createVideo(audio: string, image: string, output: string, signal: AbortSignal) {

@@ -2,7 +2,8 @@ import { createCanvas } from "canvas";
 import { afterEach, beforeEach, describe, it } from "mocha";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import os from "node:os";
+import { basename, delimiter, join, resolve } from "node:path";
 import { separatorColors, type ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
 import { TagSuggestions } from "../../../../src/service/meditations/media";
 import AiThumbnailService, { selectThumbnailProvider } from "../../../../src/service/thumbnail/ai-thumbnail.service";
@@ -393,6 +394,50 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
     assert.equal(await readFile(auth, 'utf8'), '{"refreshed":true}');
     assert.ok((await readPasses()).every(pass => !pass.otherSecret && pass.hasLoginCache));
     await assertClean();
+  });
+
+  it('uses the bot CLI for cover review, tags and emojis with a media worker configured', async () => {
+    const catalog = [ { id: '1', name: 'Fé' } ];
+    const emojis = [ '🎧🙏', '🙏📖', '🌿❤️', '🌿🙏', '🎧🌿' ];
+    await setSteps([
+      { png: 'green.png' }, { review: good }, { selection: { ids: [ '1' ] } }, { selection: { emojis } },
+    ]);
+    const requests: string[] = [];
+    const worker = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch(request) {
+        requests.push(new URL(request.url).pathname);
+        return Response.json({ transcript: 'paz' });
+      },
+    });
+    const env = {
+      PATH: [ directory, process.env.PATH ].join(delimiter), FLY_APP_NAME: '',
+      MEDIA_WORKER_URL: worker.url.origin, MEDIA_WORKER_TOKEN: 'a'.repeat(64),
+      CODEX_ENABLED: 'true', CODEX_AUTH_JSON: authJson, CODEX_API_KEY: '', AI_THUMBNAIL_PROVIDER: 'codex',
+    };
+    const previous = Object.entries(env).map(([ key ]) => [ key, process.env[key] ] as const);
+    const originalHomedir = os.homedir;
+    Object.assign(process.env, env);
+    os.homedir = () => home;
+    try {
+      const covers = new AiThumbnailService(undefined, { files: directory, temp });
+      assert.deepEqual(await job(covers), { status: 'ready', png: png('green'), quality: 'accepted' });
+      const suggestions = new TagSuggestions();
+      const signal = AbortSignal.timeout(5_000);
+      assert.deepEqual(await Promise.all([
+        suggestions.tags('paz', catalog, signal), suggestions.emojis(title, 'paz', signal),
+      ]), [ catalog, emojis ]);
+      assert.deepEqual(requests, []);
+      assert.equal(await suggestions.transcript(Buffer.from('audio'), signal), 'paz');
+      assert.deepEqual(requests, [ '/v1/transcript' ]);
+    } finally {
+      os.homedir = originalHomedir;
+      for (const [ key, value ] of previous) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await worker.stop(true);
+    }
   });
 
   it('requires explicit opt-in for both Codex covers and meditation suggestions in every environment', () => {

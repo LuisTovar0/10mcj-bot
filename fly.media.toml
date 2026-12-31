@@ -46,6 +46,5 @@ processes = ["media"]
 cpu_kind = "shared"
 cpus = 2
 memory = "2gb"
-# Keep the CLI's refreshed login across daily stops. A deployment applies a new secret.
-persist_rootfs = "restart"
+persist_rootfs = "never"
 processes = ["media"]

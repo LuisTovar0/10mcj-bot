@@ -146,10 +146,11 @@ The bot's MongoDB data remains in the external database.
 
 The repository's Fly configuration builds the same Dockerfile. GitHub Actions deploys changes to
 `main` after typechecking and unit tests pass. Configure `BOT_TOKEN`, `ADMIN_CHAT_ID`, and
-`MONGODB_URL` as Fly secrets on the bot. The always-on bot forwards transcription, video rendering,
-AI covers and text suggestions to an authenticated Flycast worker. Local runs process these tasks
-in the bot unless `MEDIA_WORKER_URL` and `MEDIA_WORKER_TOKEN` are configured. See the
-[Fly deployment guide](deployment.md) for private networking, secret placement and readiness checks.
+`MONGODB_URL` as Fly secrets on the bot. The bot runs AI covers and text suggestions and
+forwards Whisper transcription and video rendering to an authenticated Flycast worker. Local runs
+also handle transcription and video in the bot unless `MEDIA_WORKER_URL` and `MEDIA_WORKER_TOKEN`
+are configured. See the [Fly deployment guide](deployment.md) for private networking, secret
+placement and readiness checks.
 
 ## Configuration
 

@@ -2,17 +2,17 @@
 
 Both Fly apps run in Paris (`cdg`) under the project's `.fly-account3` account.
 
-| App               | Resources                             | Lifetime                                                                                                                         |
-|-------------------|---------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
-| `10mcj-bot`       | 1 shared CPU, 512 MB RAM, 512 MB swap | Always on for Telegram polling, Mini App, delivery and podcast sessions                                                          |
-| `10mcj-bot-media` | 2 shared CPUs, 2 GB RAM               | Flycast starts it for transcription, video rendering, AI covers, tags and emojis. Fly Proxy stops it after several idle minutes. |
+| App               | Resources                             | Lifetime                                                                                              |
+|-------------------|---------------------------------------|-------------------------------------------------------------------------------------------------------|
+| `10mcj-bot`       | 1 shared CPU, 512 MB RAM, 512 MB swap | Always on for Telegram polling, the Mini App, delivery, podcast sessions, and Codex covers and text.    |
+| `10mcj-bot-media` | 2 shared CPUs, 2 GB RAM               | Flycast starts it for transcription and video rendering. Fly Proxy stops it after several idle minutes. |
 
 Keep exactly one active poller per bot token, including local development processes.
 The media app never polls Telegram, publishes content or connects to MongoDB.
-The bot retains authorization, quotas, job history and delivery. It sends an authenticated
-request over the private network and keeps the request open through processing. The
-worker deletes its temporary files and returns the result to the bot. Failed requests
-do not fall back to running heavy jobs on the smaller Machine.
+The bot handles authorization, quotas, job history and delivery. It sends transcription
+and video rendering requests over the private network with authentication and keeps
+each request open through processing. The worker deletes its temporary files and returns
+the result to the bot.
 
 ## Concurrent media jobs
 
@@ -24,9 +24,9 @@ Existing per-editor limits and draft conflicts still apply.
 
 The bot stages waiting uploads in private temporary files and reads draft media from
 GridFS when processing starts. Waiting for the bot queue does not consume generation
-time or reserve an image or video quota slot. The worker independently limits execution
-to one heavy job and one text request (tags or emojis) at a time, including requests
-from Telegram commands. A maximum of six requests can be in flight on the worker.
+time or reserve an image or video quota slot. The worker runs one transcription or
+video render at a time and admits up to six requests. The bot runs one Codex cover
+job and one Codex text request (tags or emojis) at a time across Telegram and the Mini App.
 
 Queue positions are held in memory. Deploy between jobs because a restart can interrupt
 waiting and active work. The bot never automatically replays an interrupted request.
@@ -139,26 +139,29 @@ For AI thumbnails, use the default Codex provider as described in the
 work in headless Chromium and must not be enabled on Fly.
 
 Codex is off by default. To enable cover generation and review, tag suggestions and
-emoji suggestions, stage `CODEX_ENABLED=true` on both apps. The bot uses this flag to
-show the tools. Only the media worker needs the ChatGPT login and provider settings.
+emoji suggestions, stage the feature flag, provider and ChatGPT login on `10mcj-bot`.
 
 ```sh
-FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets set --stage --app 10mcj-bot CODEX_ENABLED=true
-FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets set --stage --app 10mcj-bot-media CODEX_ENABLED=true AI_THUMBNAIL_PROVIDER=codex
+FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets set --stage --app 10mcj-bot CODEX_ENABLED=true AI_THUMBNAIL_PROVIDER=codex
 jq -cr '"CODEX_AUTH_JSON=" + tojson' "${CODEX_HOME:-$HOME/.codex}/auth.json" \
-  | FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets import --stage --app 10mcj-bot-media
+  | FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets import --stage --app 10mcj-bot
 ```
 
-If the app already has a `CODEX_API_KEY` secret, stage its removal before switching to the ChatGPT
+If the bot already has a `CODEX_API_KEY` secret, stage its removal before switching to the ChatGPT
 login cache. The next deployment applies the staged changes.
 
 ```sh
-FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets unset --stage --app 10mcj-bot-media CODEX_API_KEY
+FLY_CONFIG_DIR="$HOME/.fly-account3" fly secrets unset --stage --app 10mcj-bot CODEX_API_KEY
 ```
 
-The worker's `persist_rootfs = "restart"` keeps its refreshed login through idle stops.
-Replacing the Machine reseeds the CLI from the Fly secret. Rotate that secret before a
-deployment if the login has refreshed. See [AI thumbnail credentials](docker.md#ai-thumbnail-credentials).
+If the media worker currently runs Codex, stage a fresh ChatGPT login on the bot before deploying.
+After verifying covers and suggestions on the bot, remove the old `CODEX_*` and
+`AI_THUMBNAIL_PROVIDER` secrets from `10mcj-bot-media`.
+
+The bot's `persist_rootfs = "restart"` keeps its refreshed login across restarts. On an update,
+the CLI seeds its login from the Fly secret. Rotate that secret before a deployment if the
+login has refreshed. See [Fly root filesystem persistence](https://docs.fly.io/reference/configuration/#persist_rootfs)
+and [AI thumbnail credentials](docker.md#ai-thumbnail-credentials).
 
 Atlas must permit the bot's outbound IP address. Local Proton VPN connectivity
 does not test the Fly Machine's connection; verify the database readiness check after deployment.
@@ -192,6 +195,8 @@ and Telegram startup messages. From a stopped worker, request a transcription in
 Mini App. Verify that the worker starts, the result arrives and the worker returns
 to `stopped` after several minutes of inactivity. A stopped media Machine is healthy
 between jobs. Check its logs with `FLY_CONFIG_DIR="$HOME/.fly-account3" fly logs --app 10mcj-bot-media --no-tail`.
+With Codex enabled, generate a cover and request tags and emojis from an existing
+transcript. Verify that the results arrive while the media worker stays stopped.
 
 See Fly's [app configuration](https://fly.io/docs/reference/configuration/) and
 [health check documentation](https://fly.io/docs/reference/health-checks/).

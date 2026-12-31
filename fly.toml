@@ -46,4 +46,6 @@ processes = ["bot"]
 cpu_kind = "shared"
 cpus = 1
 memory = "512mb"
+# Keep the refreshed Codex login across restarts.
+persist_rootfs = "restart"
 processes = ["bot"]

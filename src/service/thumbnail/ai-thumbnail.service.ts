@@ -5,7 +5,6 @@ import { Service } from "typedi";
 import { codexCredentials } from "../../config/codex";
 import { filesFolder, tempFolder } from "../../config/constants";
 import { defaultThumbnailStyle, type ThumbnailStyle } from "../../domain/thumbnail-style";
-import { configuredMediaWorker, MediaWorkerClient, MediaWorkerError } from '../media-worker/client';
 import type {
   AiThumbnailProvider, ThumbnailImage, ThumbnailState, ThumbnailText,
 } from "./interfaces/i-ai-thumbnail.provider";
@@ -87,7 +86,7 @@ export function selectThumbnailProvider(env: NodeJS.ProcessEnv = process.env): A
 export default class AiThumbnailService {
   private running = false;
 
-  constructor(private readonly provider = configuredMediaWorker() ?? selectThumbnailProvider(), private readonly options: ThumbnailOptions = {}) {}
+  constructor(private readonly provider = selectThumbnailProvider(), private readonly options: ThumbnailOptions = {}) {}
 
   get state(): ThumbnailState {
     return this.provider.state;
@@ -123,12 +122,6 @@ export default class AiThumbnailService {
       const details = {
         title: request.title, date: request.date, specialTag, style: request.style ?? defaultThumbnailStyle,
       };
-      if (this.provider instanceof MediaWorkerClient) {
-        stage = 'worker';
-        const result = await this.provider.cover(details, photo, signal);
-        if (result.status === 'ready') image = result;
-        return result;
-      }
       stage = 'job-files';
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const backgroundPath = join(directory, photo.subarray(0, 8).equals(pngSignature) ? 'background.png' : 'background.jpg');
@@ -140,7 +133,6 @@ export default class AiThumbnailService {
         ...details, directory, backgroundPath, ...references, log,
       }, signal);
     } catch (error) {
-      if (error instanceof MediaWorkerError) return { status: 'failed', message: error.message };
       if (error instanceof ThumbnailError) failure = error;
       log('stage-failed', {
         stage, failure: error instanceof ThumbnailError ? error.category : stage,
