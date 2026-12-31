@@ -446,7 +446,7 @@ export class MeditationPublisher {
       const transcribing = (action === 'transcript' || action === 'tags') && !draft.transcript;
       // Video joins the same queue via its cancellable history job. Never enqueue the parent as well.
       const output = action === 'image' || transcribing
-          ? await jobs.runMedia(signal, work, execute, options.cover)
+          ? await jobs.runMedia(action === 'image' ? 'cover' : 'transcript', signal, work, execute, options.cover)
           : action === 'tags' || action === 'emojis'
               ? await jobs.text.run(signal, execute, work)
               : await execute();

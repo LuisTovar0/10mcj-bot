@@ -64,16 +64,19 @@ export class MiniAppJobs {
   private readonly entries = new Map<string, Entry>();
   private readonly retention = 60 * 60_000;
   private readonly media = new MediaQueue();
+  private readonly images = new MediaQueue();
   readonly text = new MediaQueue();
 
   constructor(private readonly root = join(tempFolder, 'mini-app'), private readonly now = Date.now,
               private readonly cacheBytes = 512 * 1024 * 1024) {}
 
   // Keep the 512 MB bot from retaining every queued upload. Draft assets stay in GridFS until their turn.
-  async runMedia<T>(signal: AbortSignal, progress: QueueProgress, work: () => Promise<T>, uploads?: object) {
+  async runMedia<T>(kind: 'cover' | 'video' | 'transcript', signal: AbortSignal, progress: QueueProgress,
+                    work: () => Promise<T>, uploads?: object) {
+    const queue = kind === 'cover' ? this.images : this.media;
     let staging: string | undefined;
     try {
-      return await this.media.run(signal, work, progress, async () => {
+      return await queue.run(signal, work, progress, async () => {
         if (!uploads) return;
         for (const key of Object.keys(uploads)) {
           const file = Reflect.get(uploads, key);
@@ -173,7 +176,8 @@ export class MiniAppJobs {
       const {
         deliver, ...output
       } = view.kind === 'video' || view.kind === 'cover' || view.kind === 'meditations/suggest'
-          ? await this.runMedia(controller.signal, view, execute, uploads)
+          ? await this.runMedia(view.kind === 'meditations/suggest' ? 'transcript' : view.kind,
+              controller.signal, view, execute, uploads)
           : await execute();
       entry.bytes = output.file ? (await stat(output.file.path)).size : 0;
       controller.signal.throwIfAborted();

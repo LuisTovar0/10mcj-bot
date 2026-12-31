@@ -376,10 +376,42 @@ describe('[Unit] Mini App workflow API', () => {
     await job(other.id);
   });
 
+  it('runs a cover during video rendering and shares the cover queue with publisher requests', async () => {
+    const { jobs } = fixture.services;
+    const hold = Promise.withResolvers<void>();
+    const rendering = Promise.withResolvers<void>();
+    const generating = Promise.withResolvers<void>();
+    const video = jobs.start(testEditor, 'video', randomUUID(), async () => {
+      rendering.resolve();
+      await hold.promise;
+      return {};
+    });
+    await rendering.promise;
+    const cover = jobs.start(testEditor, 'cover', randomUUID(), async () => {
+      generating.resolve();
+      await hold.promise;
+      return {};
+    });
+    const progress: { queuePosition?: number } = {};
+    let started = false;
+    const next = jobs.runMedia('cover', new AbortController().signal, progress, async () => { started = true; });
+    try {
+      assert.equal(cover.queuePosition, undefined);
+      await generating.promise;
+      assert.equal(progress.queuePosition, 1);
+      assert.equal(started, false);
+    } finally {
+      hold.resolve();
+      await Promise.all([ next, job(video.id), job(cover.id) ]);
+    }
+    assert.equal(started, true);
+    assert.equal(progress.queuePosition, undefined);
+  });
+
   it('stages queued uploads, tracks positions across owners and skips cancelled work before rendering', async () => {
     const { jobs, media } = fixture.services;
     const hold = Promise.withResolvers<void>();
-    const first = jobs.start(10, 'cover', randomUUID(), async () => {
+    const first = jobs.start(10, 'video', randomUUID(), async () => {
       await hold.promise;
       return {};
     });

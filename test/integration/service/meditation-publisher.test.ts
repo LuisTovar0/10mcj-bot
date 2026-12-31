@@ -565,6 +565,8 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         await button('Gerar transcrição').click();
         await button('Cancelar · A gerar transcrição').waitFor();
         await expectBlocked('Gerar etiquetas com IA', 'Aguarda a conclusão da transcrição antes de continuar.');
+        // Only a competing cover should queue this image while the transcript is running.
+        const otherCover = services.jobs.runMedia('cover', new AbortController().signal, {}, () => finishTranscript.promise);
         await button('Gerar imagem com IA').click();
         await page.getByRole('img', { name: 'Imagem de fundo da capa' }).waitFor();
         await page.getByLabel('Alterar fundo').setInputFiles('files/rapaz.jpg');
@@ -625,6 +627,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         assert.equal(await subtitle.inputValue(), 'Edição durante as tarefas');
         finishAudio.resolve();
         finishTranscript.resolve();
+        await otherCover;
         await waitForText('Transcrição concluída.');
         await waitForText('MP3 enviado para a tua conversa privada.');
         assert.equal(sends.length, 1);
