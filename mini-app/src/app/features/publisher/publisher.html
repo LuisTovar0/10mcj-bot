@@ -65,6 +65,7 @@
                         Ao substituir o áudio, a transcrição e as sugestões geradas serão removidas.</p>
                     @if (savingDetails()) {
                         <app-task-progress label="A guardar rascunho" />
+                        <p class="hint" role="status">{{ keepOpen }}</p>
                     } @else {
                         <div class="actions">
                             <button matButton="filled" type="submit">Guardar no rascunho</button>
@@ -369,6 +370,9 @@
                 Confirmar data, título e áudio
             }
         </button>
+        @if (sending()) {
+            <p class="hint" role="status">{{ keepOpen }}</p>
+        }
     </form>
 }
 

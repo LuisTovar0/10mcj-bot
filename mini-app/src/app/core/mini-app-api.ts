@@ -48,14 +48,19 @@ export class MiniAppApi {
   }
 
   post<T>(path: string, body?: object, key?: string): Promise<T> {
+    // Keep small draft requests alive on close. File uploads can exceed the shared 64 KiB limit.
+    let keepalive = path === "publisher/save" || path.startsWith("publisher/action/");
     if (body instanceof FormData) {
       for (const value of body.values()) {
         if (typeof value === "string") continue;
+        keepalive = false;
         if (value.size > uploadLimitBytes) return Promise.reject(new MiniAppApiError(413, uploadTooLarge));
         if (!value.size) return Promise.reject(new MiniAppApiError(400, emptyFile));
       }
     }
-    return this.handle(firstValueFrom(this.http.post<T>("/mini-app/api/" + path, body ?? null, this.options(key))));
+    return this.handle(firstValueFrom(this.http.post<T>("/mini-app/api/" + path, body ?? null, {
+      ...this.options(key), keepalive,
+    })));
   }
 
   private options(key?: string) {

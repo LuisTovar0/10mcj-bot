@@ -514,10 +514,13 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
           contentType: 'text/javascript',
           body: `window.Telegram = { WebApp: {
             initData: new URLSearchParams(location.hash.slice(1)).get("tgWebAppData"),
-            ready() {}, expand() {}, isVersionAtLeast() { return true; }
+            ready() {}, expand() {}, isVersionAtLeast() { return true; },
+            enableClosingConfirmation() { document.documentElement.dataset.confirmClose = "true"; },
+            disableClosingConfirmation() { delete document.documentElement.dataset.confirmClose; }
           } };`,
         }));
         const page = await context.newPage();
+        const confirmClose = page.locator('html[data-confirm-close]');
         const waitForText = async (text: string) => {
           try { await page.getByText(text, { exact: true }).waitFor({ timeout: 8000 }); } catch (error) { throw new Error(await page.locator('main').innerText(), { cause: error }); }
         };
@@ -537,8 +540,21 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         execFileSync('ffmpeg', [ '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250',
           '-f', 'lavfi', '-i', 'color=size=32x32', '-t', '12', '-c:v', 'mpeg4', '-c:a', 'aac', mp4 ]);
         await page.getByLabel('Áudio da meditação').setInputFiles(mp4);
+        const rejectUpload = Promise.withResolvers<void>();
+        await page.route('**/publisher/start', async route => {
+          await rejectUpload.promise;
+          await route.fulfill({ status: 503, json: { error: 'Falha no envio.' } });
+        }, { times: 1 });
+        await button('Confirmar data, título e áudio').click();
+        await waitForText('Mantém a aplicação aberta.');
+        assert.equal(await confirmClose.count(), 1);
+        rejectUpload.resolve();
+        await page.getByRole('alert').filter({ hasText: 'Falha no envio.' }).waitFor();
+        assert.equal(await confirmClose.count(), 0);
+
         await button('Confirmar data, título e áudio').click();
         await page.getByRole('heading', { name: 'Paz & <silêncio>' }).waitFor();
+        assert.equal(await confirmClose.count(), 0);
         assert.equal(await page.getByLabel('Título', { exact: true }).count(), 0);
         const stored = await publisher.current(testEditor);
         assert.ok(stored);
@@ -586,6 +602,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         await expectBlocked('Gerar etiquetas com IA', 'Aguarda a conclusão da transcrição antes de continuar.');
         await button('Gerar imagem com IA').click();
         await page.getByRole('img', { name: 'Imagem de fundo da capa' }).waitFor();
+        await page.getByLabel('Alterar fundo').setInputFiles('files/rapaz.jpg');
         const upload = Promise.withResolvers<void>();
         await page.route('**/publisher/action/image', async route => {
           await upload.promise;
@@ -600,6 +617,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         assert.ok((await edited).ok());
         await button('Voltar ao menu').click();
         await button('Preparar mensagens').click();
+        assert.equal(await confirmClose.count(), 1);
         const uploaded = page.waitForResponse('**/publisher/action/image');
         upload.resolve();
         assert.ok((await uploaded).ok());
@@ -609,6 +627,8 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         await page.getByRole('menuitem', { name: 'Publicar meditação' }).click();
         const cancelImage = button('Cancelar · A gerar imagem');
         await cancelImage.waitFor();
+        // The image was accepted, but the audio response is still pending.
+        assert.equal(await confirmClose.count(), 1);
         const active = await publisher.current(testEditor);
         assert.ok(active);
         for (const action of [ 'audio', 'image', 'transcript' ] as const) assert.equal(active.actions[action]?.state, 'running');
@@ -627,6 +647,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         assert.ok((await saved).ok());
         releaseResponse.resolve();
         assert.ok((await delayed).ok());
+        await confirmClose.waitFor({ state: 'detached' });
         await waitForText('Na fila · posição 1');
         await cancelImage.click();
         await waitForText('Tarefa cancelada.');

@@ -22,6 +22,7 @@ import { messageOf, MiniAppApi, MiniAppApiError } from "../../core/mini-app-api"
 import { MiniAppClipboard } from "../../core/mini-app-clipboard";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { MiniAppNavigation } from "../../core/mini-app-navigation";
+import { TelegramWebApp } from "../../core/telegram-web-app";
 import { MeditationTags } from "../../shared/meditation-tags";
 import { PodcastVerificationForm } from "../../shared/podcast-verification";
 import { TaskProgress } from "../../shared/task-progress";
@@ -103,11 +104,13 @@ export class Publisher {
   protected readonly edits = signal<PublisherEdits>(emptyEdits);
   protected readonly loading = signal(false);
   private readonly activeRequest = signal<Partial<Record<PublisherRequest, RequestPhase>>>({});
+  private readonly submitting = computed(() => Object.values(this.activeRequest()).some(Boolean));
   protected readonly editingDetails = signal(false);
   protected readonly savingDetails = computed(() => !!this.activeRequest().details);
   protected readonly comparing = signal(false);
   protected readonly cmsNotice = signal("");
   protected readonly sending = computed(() => !!this.activeRequest().start);
+  protected readonly keepOpen = "Mantém a aplicação aberta.";
   private readonly requestErrors = signal<Partial<Record<PublisherAction, string>>>({});
   protected readonly requestError = (action: PublisherAction) => this.requestErrors()[action];
   protected readonly failedLoad = signal(false);
@@ -163,6 +166,13 @@ export class Publisher {
   private assetKeys: Partial<Record<"audio" | "image", string>> = {};
 
   constructor() {
+    const telegram = inject(TelegramWebApp);
+    effect(onCleanup => {
+      if (!this.submitting()) return;
+      telegram.setClosingConfirmation(true);
+      onCleanup(() => telegram.setClosingConfirmation(false));
+    });
+
     // The workspace retains this editor during navigation so uploads and edits survive a tool switch.
     const host = inject(ElementRef<HTMLElement>);
     effect(() => {
@@ -171,7 +181,7 @@ export class Publisher {
         if (!visible) {
           host.nativeElement.querySelector("audio")?.pause();
           void this.save().catch(() => {});
-        } else if (this.navigation.target || (!this.saving && !Object.values(this.activeRequest()).some(Boolean) && !Object.keys(this.pending).length)) {
+        } else if (this.navigation.target || (!this.saving && !this.submitting() && !Object.keys(this.pending).length)) {
           void this.load();
         }
       });
@@ -204,7 +214,7 @@ export class Publisher {
     try {
       const target = this.navigation.target;
       if (target) {
-        if (Object.values(this.activeRequest()).some(Boolean)) throw new Error(waitForTask);
+        if (this.submitting()) throw new Error(waitForTask);
         await this.save();
       }
       let current = await this.api.get<PublisherDraft | null>(path);
@@ -769,9 +779,11 @@ export class Publisher {
     const result = current?.actions[action];
     const label = action === "tags" && !current?.transcript ? "A gerar transcrição e etiquetas" : activityLabels[action];
     const phase = this.activeRequest()[action];
-    if (phase === "uploading") return { kind: "running", label: "A enviar imagem" };
     if (phase === "cancelling") return { kind: "running", label: "A cancelar tarefa" };
-    if (phase) return { kind: "running", label };
+    if (phase) {
+      const progress = phase === "uploading" ? "A enviar imagem" : label;
+      return { kind: "running", label: progress + ". " + this.keepOpen };
+    }
     if (!result) return;
     if (action === "video" && result.jobId) {
       const job = this.jobs.items().find(item => item.id === result.jobId);

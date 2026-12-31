@@ -10,6 +10,10 @@ interface TelegramSdk {
 
   close(): void;
 
+  enableClosingConfirmation?(): void;
+
+  disableClosingConfirmation?(): void;
+
   isVersionAtLeast?(version: string): boolean;
 
   shareMessage?(id: string, callback: (sent: boolean) => void): void;
@@ -39,6 +43,13 @@ export class TelegramWebApp {
 
   close(): void {
     this.sdk?.close();
+  }
+
+  setClosingConfirmation(enabled: boolean): void {
+    const sdk = this.sdk;
+    if (!sdk?.isVersionAtLeast?.("6.2")) return;
+    if (enabled) sdk.enableClosingConfirmation?.();
+    else sdk.disableClosingConfirmation?.();
   }
 
   share(id: string): Promise<boolean> {

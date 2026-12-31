@@ -63,6 +63,10 @@ publication destination independently. If a shared tool is busy, retry that acti
 Starting over cancels unfinished preparation. During delivery, wait for the send to
 finish before starting over.
 
+Keep the Mini App open while **Mantém a aplicação aberta** is visible. Closing it
+can interrupt an upload. Once the server accepts the task, you can close the app
+and reopen the draft later to check progress.
+
 ### Edit an existing meditation
 
 Open **Meditações → Próximas meditações** or **Procurar por data** and tap **Editar meditação**. The publisher loads the
