@@ -34,7 +34,7 @@ export interface MiniAppServices {
   media: Pick<MiniAppMedia, 'coverEnabled' | 'coverDefaults' | 'coverBackground' | 'createCover' | 'createVideo'>;
   channel?: string;
   publisher?: Pick<MeditationPublisher, 'capabilities' | 'current' | 'create' | 'save' | 'reset' |
-      'uploadImage' | 'asset' | 'checkPodcast' | 'verifyPodcast' | 'start' | 'cancel' | 'open' | 'details' | 'reviewCms' | 'cmsAsset'>;
+      'uploadImage' | 'asset' | 'checkPodcast' | 'start' | 'cancel' | 'open' | 'details' | 'reviewCms' | 'cmsAsset'>;
   jobs: MiniAppJobs;
 }
 
@@ -411,12 +411,6 @@ export function createMiniAppRoutes(svc: MiniAppServices) {
         const { id } = await readInput(request, false);
         return json(await publisher.checkPodcast(userId, draftId(id)));
       }), 90),
-      '/publisher/podcast-verify': post(editor(async request => {
-        const { code, expiresAt } = await readInput(request, false);
-        if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) invalid('Verifica novamente os episódios.');
-        await publisher.verifyPodcast(stringField(code, 12), expiresAt);
-        return json(null);
-      }), 20),
       '/publisher/action/:action': post(editor(async (request, userId) => {
         const action = request.params.action as PublisherAction;
         if (!publisherActions.includes(action)) return unknownRoute();

@@ -372,16 +372,10 @@ export class MeditationPublisher {
     const draft = await this.requireDraft(owner, id);
     const state = await this.store.publicationState(this.podcastKey(draft.date));
     const occupied = state ? state === 'ready' ? true : null : await this.podcast.dateOccupied?.(draft.date) ?? null;
-    const verification = !state && occupied === null ? this.podcast.verification : undefined;
     const message = state === 'running' || state === 'uncertain'
         ? 'Já existe uma tentativa de publicação para esta data. Verifica o episódio na plataforma de podcast.'
         : undefined;
-    return { occupied, scheduledAt: podcastSchedule(draft.date), verification, message };
-  }
-
-  async verifyPodcast(code: string, expiresAt: number) {
-    if (!this.podcast.verify) throw new MiniAppError(403, 'A verificação do podcast está indisponível.');
-    await this.podcast.verify(code, expiresAt);
+    return { occupied, scheduledAt: podcastSchedule(draft.date), message };
   }
 
   async start(owner: number, id: string, revision: number, action: PublisherAction, authorize: Authorize,

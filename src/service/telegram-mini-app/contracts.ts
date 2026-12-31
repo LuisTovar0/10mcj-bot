@@ -68,7 +68,7 @@ export interface MiniAppCoverDefaults {
   backgroundLabel: string;
 }
 
-export type { Choice, Meditation, MeditationLookup, PodcastVerification } from '../meditations/meditation';
+export type { Choice, Meditation, MeditationLookup } from '../meditations/meditation';
 export { meditationCheckIcon, meditationStatusLabels } from '../meditations/meditation';
 
 export type PublisherAction = 'audio' | 'photo' | 'transcript' | 'tags' | 'emojis' | 'image' | 'video' | 'cms'

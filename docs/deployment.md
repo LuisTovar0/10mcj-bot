@@ -2,8 +2,8 @@
 
 Both Fly apps run in Paris (`cdg`) under the project's `.fly-account3` account.
 
-| App               | Resources                             | Lifetime                                                                                              |
-|-------------------|---------------------------------------|-------------------------------------------------------------------------------------------------------|
+| App               | Resources                             | Lifetime                                                                                                |
+|-------------------|---------------------------------------|---------------------------------------------------------------------------------------------------------|
 | `10mcj-bot`       | 1 shared CPU, 512 MB RAM, 512 MB swap | Always on for Telegram polling, the Mini App, delivery, podcast sessions, and Codex covers and text.    |
 | `10mcj-bot-media` | 2 performance vCPUs, 4 GB RAM         | Flycast starts it for transcription and video rendering. Fly Proxy stops it after several idle minutes. |
 
@@ -118,9 +118,20 @@ grace period. See [Fly pricing](https://docs.fly.io/about/pricing).
 Keep podcast and website credentials on that app too.
 
 Set the podcast configuration as Fly secrets or in the ignored local `.env`.
-`PODCAST_CREATOR_URL` is the HTTPS origin for creator sign-in and
+`PODCAST_CREATOR_URL` is the HTTPS origin of the creator portal and
 `PODCAST_API_URL` is the HTTPS API origin. Set `PODCAST_PROGRAM_ID` to the numeric
-program ID and use `PODCAST_EMAIL` and `PODCAST_PASSWORD` for the creator account.
+program ID.
+
+To use an existing iVoox Podcasters session, copy the `nxzp_tkn_local` cookie
+from your signed-in creator browser and set `PODCAST_COOKIE="<value>"`. The bot also
+accepts `nxzp_tkn_local=<value>` or the full `Cookie` header value.
+Keep the cookie private. Rebuild and recreate the local Compose bot container to pick
+up the new configuration. If iVoox expires or revokes the session, update the secret
+with a cookie from a new sign-in and recreate the container again.
+
+The session cookie is the only iVoox credential the bot uses. Before upgrading
+an existing Fly deployment, set `PODCAST_COOKIE` on the bot app. Once the new deployment
+is healthy and episode checks work, remove the legacy email and password secrets.
 `PODCAST_LABEL` controls the name shown to meditation editors and defaults to **Podcast**.
 
 Podcast publishing uses the Portuguese program's description, genre, language, and
@@ -128,12 +139,6 @@ category from the creator account. The application uses the configured creator a
 origins to derive the sibling files host. Set `PODCAST_UPLOAD_URL` to the full HTTPS
 audio registration endpoint if that host differs. Scheduled episodes require a
 publishing plan that supports scheduling.
-
-If the creator account requires email verification, an approved editor can enter
-the latest code in the Mini App's meditation list, date search or publisher. The bot
-shares a single pending sign-in and the resulting session across these tools. The
-challenge and session live in bot memory. Restarting the bot can require a new code.
-Verification only refreshes the episode checks. Publishing still requires confirmation.
 
 The YouTube lookup reads the public Videos tab and stores its catalog in MongoDB.
 

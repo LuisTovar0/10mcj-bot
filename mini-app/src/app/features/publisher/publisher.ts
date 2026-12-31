@@ -9,8 +9,7 @@ import { MatInputModule } from "@angular/material/input";
 import { MatSnackBar } from "@angular/material/snack-bar";
 import { MatTooltipModule } from "@angular/material/tooltip";
 import type {
-  Choice, CmsField, CmsReview, MiniAppJob, PodcastVerification, PublisherAction, PublisherCapabilities, PublisherDraft,
-  PublisherEdits,
+  Choice, CmsField, CmsReview, MiniAppJob, PublisherAction, PublisherCapabilities, PublisherDraft, PublisherEdits,
 } from "@mini-app/contracts";
 import {
   emojiCount, photoUploadHint, publisherConflict, publisherInfoUrl, publisherTexts, uploadLimitMb,
@@ -24,7 +23,6 @@ import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { MiniAppNavigation } from "../../core/mini-app-navigation";
 import { TelegramWebApp } from "../../core/telegram-web-app";
 import { MeditationTags } from "../../shared/meditation-tags";
-import { PodcastVerificationForm } from "../../shared/podcast-verification";
 import { TaskProgress } from "../../shared/task-progress";
 import { CoverDialog } from "../media/cover-dialog";
 import { CmsReviewDialog } from "./cms-review-dialog";
@@ -53,7 +51,7 @@ interface Confirmation {
 }
 
 type PodcastCheck = {
-  occupied: boolean | null; scheduledAt?: string; verification?: PodcastVerification; message?: string
+  occupied: boolean | null; scheduledAt?: string; message?: string
 };
 type Catalog = { authors: Choice[]; tags: Choice[] };
 type PublisherRequest = PublisherAction | "start" | "reset" | "details";
@@ -83,7 +81,7 @@ const activityLabels: Record<PublisherAction, string> = {
   selector: "app-publisher",
   imports: [
     MatButtonModule, MatFormFieldModule, MatInputModule,
-    MatTooltipModule, MatDialogModule, MeditationTags, NgTemplateOutlet, PodcastVerificationForm, TaskProgress,
+    MatTooltipModule, MatDialogModule, MeditationTags, NgTemplateOutlet, TaskProgress,
   ],
   templateUrl: "./publisher.html",
   styleUrl: "./publisher.scss",
@@ -443,7 +441,7 @@ export class Publisher {
       const check = await this.api.post<PodcastCheck>(path + "/podcast-check", { id: current.id });
       if (this.draft()?.id !== current.id) return;
       this.podcast.set(check);
-      if (check.occupied === null && !check.verification) this.podcastNotice.set(check.message ??
+      if (check.occupied === null) this.podcastNotice.set(check.message ??
           "Não foi possível consultar todos os episódios. Volta a verificar a data antes de publicar.");
     } catch (error) {
       if (this.draft()?.id === current.id) this.podcastNotice.set(messageOf(error));

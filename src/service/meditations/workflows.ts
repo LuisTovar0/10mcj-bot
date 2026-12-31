@@ -44,14 +44,13 @@ export class MeditationWorkflows {
   private async withStatus(records: SiteMeditation[]): Promise<MeditationLookup[]> {
     if (!records.length) return [];
     const [ youtube, podcast ] = await Promise.allSettled([ this.youtube.check(records), this.podcast.check(records) ]);
-    const podcastVerification = this.podcast.verification;
     const podcastNotice = podcast.status === 'rejected' && podcast.reason instanceof MiniAppError
         ? podcast.reason.message : 'Não foi possível verificar os episódios do podcast.';
     return records.map(({ assets, ...record }, index) => {
       const checked = (podcast.status === 'fulfilled' ? podcast.value[index] : null) ?? null;
       return {
         ...record,
-        ...(checked === null && (podcastVerification ? { podcastVerification } : { podcastNotice })),
+        ...(checked === null && { podcastNotice }),
         status: {
           ...assets, youtube: (youtube.status === 'fulfilled' ? youtube.value[index] : null) ?? null, podcast: checked,
         },

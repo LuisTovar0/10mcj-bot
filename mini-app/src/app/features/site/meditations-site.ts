@@ -15,7 +15,6 @@ import { messageOf, MiniAppApi } from "../../core/mini-app-api";
 import { MiniAppJobs } from "../../core/mini-app-jobs";
 import { type MeditationOperation, MiniAppNavigation } from "../../core/mini-app-navigation";
 import { MeditationTags } from "../../shared/meditation-tags";
-import { PodcastVerificationForm } from "../../shared/podcast-verification";
 import { TaskProgress } from "../../shared/task-progress";
 import { CoverDialog } from "../media/cover-dialog";
 
@@ -34,7 +33,7 @@ interface Review {
   selector: "app-meditations-site",
   imports: [
     MatButtonModule, MatCardModule, MatFormFieldModule, MatInputModule, MatListModule,
-    MeditationTags, NgTemplateOutlet, PodcastVerificationForm, TaskProgress,
+    MeditationTags, NgTemplateOutlet, TaskProgress,
   ],
   templateUrl: "./meditations-site.html",
 })
@@ -51,11 +50,7 @@ export class MeditationsSite implements OnInit {
   protected readonly loading = signal(false);
   protected readonly error = signal("");
   protected readonly upcoming = signal<MeditationLookup[]>([]);
-  protected readonly upcomingPodcast = computed(() => {
-    const records = this.upcoming();
-    return records.find(record => record.podcastVerification)
-      ?? records.find(record => record.status.podcast === null);
-  });
+  protected readonly upcomingPodcast = computed(() => this.upcoming().find(record => record.status.podcast === null));
   protected readonly choices = signal<{ authors: Choice[]; tags: Choice[] } | undefined>(undefined);
   protected readonly selectedTags = signal<Choice[]>([]);
   protected readonly found = signal<MeditationLookup | null>(null);

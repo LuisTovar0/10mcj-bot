@@ -152,18 +152,19 @@ describe("[Unit] HTTP server", () => {
     });
   });
 
-  it("offers a podcast retry and shows the code field when the provider requests verification", async function () {
+  it("offers a podcast retry when the session is unavailable and refreshes the status", async function () {
     this.timeout(15_000);
     const browser = await chromium.launch();
     const upcoming = fixture.services.site.upcoming;
-    const notice = 'Não foi possível iniciar sessão no podcast. Tenta novamente mais tarde.';
+    const notice = 'A sessão do podcast já não é válida. Contacta o administrador para a renovar.';
     let firstCheck = true;
     fixture.services.site.upcoming = async () => {
       const result = await upcoming();
-      const detail = firstCheck ? { podcastNotice: notice }
-          : { podcastVerification: { codeLength: 6, expiresAt: Date.now() + 300_000 } };
+      const checked = firstCheck ? result.map(record => ({
+        ...record, podcastNotice: notice, status: { ...record.status, podcast: null },
+      })) : result;
       firstCheck = false;
-      return result.map(record => ({ ...record, ...detail, status: { ...record.status, podcast: null } }));
+      return checked;
     };
     try {
       const page = await browser.newPage();
@@ -175,7 +176,8 @@ describe("[Unit] HTTP server", () => {
       await page.goto(baseUrl + '/mini-app?view=upcoming');
       await page.getByText(notice, { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Voltar a verificar o podcast' }).click();
-      await page.getByLabel('Código do podcast').waitFor();
+      await page.getByText('Uma pausa', { exact: true }).waitFor();
+      assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
     } finally {
       fixture.services.site.upcoming = upcoming;
       await browser.close();

@@ -10,7 +10,6 @@ import { type CmsPost, compareCms, selectedCmsFields } from '../../../src/servic
 import { MeditationPublisher } from '../../../src/service/meditations/publisher';
 import { PublisherStore, type StoredDraft } from '../../../src/service/meditations/publisher-store';
 import { createMiniAppRoutes } from '../../../src/service/telegram-mini-app/api';
-import { MiniAppError } from '../../../src/service/telegram-mini-app/mini-app-error';
 import { serveMiniApp } from '../../../src/service/telegram-mini-app/static-site';
 import { launchData, miniAppFixture, testEditor, testRecord } from '../../support/mini-app';
 
@@ -43,11 +42,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
     const submissions: string[][] = [];
     let occupied: boolean | null = true;
     let failed = false;
-    let verification: { codeLength: number; expiresAt: number } | undefined = {
-      codeLength: 6, expiresAt: Date.now() + 300_000,
-    };
-    let codes = 0;
-    services.site.upcoming = async () => [ { ...testRecord, podcastVerification: verification }, second ];
+    services.site.upcoming = async () => [ testRecord, second ];
     services.site.cmsPost = async date => {
       if (failed) throw new Error('Simulated outage');
       return date === post.date ? post : empty;
@@ -67,14 +62,7 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         transcript: async () => 'Transcrição', transcriptTags: async () => [], emojis: async () => [ '🙏' ],
       },
     }, {
-      check: async () => [], publicationScope: 'test', dateOccupied: async () => verification ? null : occupied,
-      get verification() { return verification; },
-      verify: async (code, expiresAt) => {
-        codes++;
-        assert.equal(expiresAt, verification?.expiresAt);
-        if (code !== 'AB0123') throw new MiniAppError(400, 'Código incorreto.');
-        verification = undefined;
-      },
+      check: async () => [], publicationScope: 'test', dateOccupied: async () => occupied,
       publish: async () => { throw new Error('Unexpected episode'); },
     });
     const server = Bun.serve({
@@ -103,32 +91,9 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         await page.goto(server.url.origin + '/mini-app?view=upcoming');
         await edit.last().waitFor();
         assert.equal(await edit.count(), 2);
-        const code = page.getByLabel('Código do podcast');
-        const verify = button('Confirmar código');
-        const denied = await fetch(new URL('/mini-app/api/publisher/podcast-verify', server.url), {
-          method: 'POST', headers: { authorization: 'tma ' + launchData(17), 'content-type': 'application/json' },
-          body: JSON.stringify({ code: 'AB0123', expiresAt: verification.expiresAt }),
-        });
-        assert.equal(denied.status, 403);
-        assert.equal(codes, 0);
-        await code.fill('BAD123');
-        await verify.tap();
-        await text('Código incorreto.');
-        assert.equal(await code.inputValue(), '');
-        await code.fill('AB0123');
-        await verify.tap();
-        await verify.waitFor({ state: 'hidden' });
-        await edit.last().waitFor();
-        assert.equal(codes, 2);
         await screenshot('upcoming');
-        verification = { codeLength: 6, expiresAt: Date.now() + 300_000 };
         await edit.first().tap();
-        await code.waitFor();
-        assert.equal(await button('Publicar em Podcast').count(), 0);
-        await code.fill('AB0123');
-        await verify.tap();
         await text('Já existe um episódio para esta data.');
-        assert.equal(codes, 3);
         assert.equal(await button('Publicar em Podcast').count(), 0);
         await page.getByRole('img', { name: 'Imagem selecionada para a meditação' }).waitFor();
         assert.equal(await page.getByLabel('Autor da meditação').inputValue(), 'a1');

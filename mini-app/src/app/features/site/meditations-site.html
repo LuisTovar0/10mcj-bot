@@ -13,10 +13,9 @@
     </ul>
 </ng-template>
 <ng-template #podcastStatus let-record>
-    @if (record?.podcastVerification; as verification) {
-        <app-podcast-verification [verification]="verification" (refresh)="refreshPodcast()" />
-    } @else if (record && record.status.podcast === null) {
-        <p class="hint" role="status">{{ record.podcastNotice || 'Não foi possível verificar os episódios do podcast.' }}</p>
+    @if (record && record.status.podcast === null) {
+        <p class="hint"
+           role="status">{{ record.podcastNotice || 'Não foi possível verificar os episódios do podcast.' }}</p>
         <button matButton="outlined" type="button" [disabled]="loading() || api.expired()" (click)="refreshPodcast()">
             Voltar a verificar o podcast
         </button>

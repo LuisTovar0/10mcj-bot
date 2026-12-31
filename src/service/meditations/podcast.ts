@@ -1,20 +1,15 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import type { Page } from 'playwright';
 import { filesFolder } from '../../config/constants';
 import { AudioDeliveryUncertain } from '../meditation-workflows/audio';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
-import { type Meditation, type MeditationCheck, meditationCheckLabels, type PodcastVerification } from './meditation';
+import { type Meditation, type MeditationCheck, meditationCheckLabels } from './meditation';
 import { datesInTitle, titleIncludesMeditation } from './publication-title';
 
 export interface PodcastProvider {
   check(records: readonly Meditation[]): Promise<MeditationCheck[]>;
 
   publicationScope?: string;
-
-  readonly verification?: PodcastVerification;
-
-  verify?(code: string, expiresAt: number): Promise<void>;
 
   dateOccupied?(date: string): Promise<MeditationCheck>;
 
@@ -27,8 +22,7 @@ interface PodcastEnvironment {
   PODCAST_CREATOR_URL?: string;
   PODCAST_API_URL?: string;
   PODCAST_PROGRAM_ID?: string;
-  PODCAST_EMAIL?: string;
-  PODCAST_PASSWORD?: string;
+  PODCAST_COOKIE?: string;
   PODCAST_UPLOAD_URL?: string;
 }
 
@@ -100,19 +94,32 @@ function publicationError(message: string) {
 }
 
 const pageSize = 30; // Maximum accepted by the creator API.
-const loginTimeout = 45_000;
-// Both checks include a cold Chromium launch and sign-in. Availability also reads the full archive.
+// Availability reads the full archive when confirming a free date.
 const lookupTimeout = 60_000;
 const availabilityTimeout = 80_000;
 
-interface LoginChallenge extends PodcastVerification {
-  challenge: string;
+type PodcastRequest = (url: URL, options: RequestInit) => Promise<Response>;
+const tokenPattern = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+const sessionCookie = 'nxzp_tkn_local=';
+
+function cookieToken(header: string): string | undefined {
+  const value = header.trim().replace(/^Cookie:\s*/i, '');
+  const cookies = value.split(';')
+      .map(value => value.trim()).filter(value => value.startsWith(sessionCookie));
+  if (cookies.length > 1) return;
+  try {
+    const token = decodeURIComponent(cookies[0]?.slice(sessionCookie.length) ?? value).trim()
+        .replace(/^"(.*)"$/, '$1').replace(/^Bearer +/i, '');
+    if (tokenPattern.test(token)) return token;
+  } catch {
+    return undefined;
+  }
 }
 
-function loginToken(data: unknown): string {
-  if (typeof data !== 'string' || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(data))
-    throw publicationError('A plataforma de podcast não confirmou o início de sessão.');
-  return data;
+class PodcastCookieExpired extends MiniAppError {
+  constructor() {
+    super(502, 'A sessão do podcast já não é válida. Contacta o administrador para a renovar.');
+  }
 }
 
 export function podcastLabel() {
@@ -142,133 +149,19 @@ function matchesEpisode(episode: Episode, record: Meditation) {
       titleHasDate(episode.title, record.date) && titleIncludesMeditation(episode.title, record);
 }
 
-export async function submitPodcastLogin(page: Page, creator: string, api: string, email: string, password: string):
-    Promise<string | LoginChallenge> {
-  page.setDefaultTimeout(loginTimeout);
-  // The creator landing page loads a large gallery that competes with the login form.
-  await page.route(creator + '/**', route =>
-      [ 'image', 'media', 'font' ].includes(route.request().resourceType()) ? route.abort() : route.fallback());
-  const consent = page.getByRole('button', { name: /Aceptar y cerrar/ });
-  await page.addLocatorHandler(consent, button => button.click());
-  await page.goto(creator, { waitUntil: 'commit' });
-  const enter = page.getByRole('button', { name: 'Entrar', exact: true });
-  await enter.first().click();
-  const emailInput = page.getByRole('textbox', { name: 'Email' });
-  await emailInput.waitFor();
-  if (new URL(page.url()).origin !== creator) throw new Error('Unexpected podcast login page');
-  await emailInput.fill(email);
-  await page.locator('input[type=password]:visible').fill(password);
-  const [ response ] = await Promise.all([
-    page.waitForResponse(response => response.url() === api + '/v1/authentication/login' &&
-        response.request().method() === 'POST'),
-    enter.last().click(),
-  ]);
-  if (!response.ok()) throw publicationError('A plataforma de podcast recusou o início de sessão. Contacta o administrador.');
-  const { data } = await response.json();
-  if (data?.twoFactorRequired === true && typeof data.challenge === 'string' && data.challenge &&
-      Number.isSafeInteger(data.codeLength) && data.codeLength >= 4 && data.codeLength <= 12 &&
-      Number.isSafeInteger(data.expiresIn) && data.expiresIn > 0) {
-    return {
-      challenge: data.challenge, codeLength: data.codeLength, expiresAt: Date.now() + data.expiresIn * 1000,
-    };
-  }
-  return loginToken(data);
-}
-
-async function signIn(creator: string, api: string, email: string, password: string) {
-  const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ timeout: 8_000 });
-  const expiry = setTimeout(() => { void browser.close().catch(() => {}); }, loginTimeout);
-  try {
-    const page = await browser.newPage({ locale: 'es-ES' });
-    return await submitPodcastLogin(page, creator, api, email, password);
-  } finally {
-    clearTimeout(expiry);
-    await browser.close().catch(() => {});
-  }
-}
-
 export class PodcastClient implements PodcastProvider {
-  private session?: Promise<string>;
-  private pending?: LoginChallenge & { attempts: number };
-  private verifying = false;
+  private readonly authHeaders: { authorization: string };
 
-  constructor(private readonly api: string, private readonly program: string,
-              private readonly login: () => Promise<string | LoginChallenge>,
-              private readonly request: (url: URL, options: RequestInit) => Promise<Response> = fetch) {}
-
-  get verification(): PodcastVerification | undefined {
-    if (!this.pending) return;
-    const { codeLength, expiresAt } = this.pending;
-    return { codeLength, expiresAt };
-  }
-
-  private token() {
-    // Keep a single challenge across list lookups, draft checks and concurrent editors.
-    if (this.pending && this.pending.expiresAt <= Date.now() && !this.verifying) {
-      this.pending = undefined;
-      this.session = undefined;
-    }
-    return this.session ??= this.login().then(result => {
-      if (typeof result === 'string') return result;
-      this.pending = { ...result, attempts: 0 };
-      throw new MiniAppError(409, 'Confirma o código enviado por email para consultar o podcast.');
-    }, error => {
-      this.session = undefined;
-      // Playwright errors can include form values and URLs. Keep them out of the logs.
-      console.warn('[podcast] Could not sign in to the creator account.');
-      if (error instanceof MiniAppError) throw error;
-      throw publicationError('Não foi possível iniciar sessão no podcast. Tenta novamente mais tarde.');
-    });
-  }
-
-  async verify(code: string, expiresAt: number) {
-    const pending = this.pending;
-    if (!pending || expiresAt !== pending.expiresAt || Date.now() >= pending.expiresAt)
-      throw new MiniAppError(409, 'O código expirou ou a sessão mudou. Volta a verificar os episódios.');
-    if (this.verifying) throw new MiniAppError(409, 'Aguarda a confirmação do código em curso.');
-    if (pending.attempts >= 5)
-      throw new MiniAppError(429, 'Atingiste o limite de tentativas. Aguarda que o código expire e pede outro.');
-    if (code.length !== pending.codeLength || !/^[a-zA-Z0-9]+$/.test(code))
-      throw new MiniAppError(400, `Introduz os ${ pending.codeLength } caracteres do código recebido por email.`);
-    this.verifying = true;
-    pending.attempts++;
-    try {
-      const response = await this.request(new URL('/v1/authentication/login/two-factor', this.api), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ challenge: pending.challenge, code: code.toUpperCase(), app: 'podcasters' }),
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        if (response.status === 429) throw new MiniAppError(429, 'Demasiadas tentativas. Aguarda antes de repetir.');
-        if (response.status >= 400 && response.status < 500)
-          throw new MiniAppError(400, 'A plataforma de podcast recusou o código. Confirma o último email recebido.');
-        throw publicationError('A plataforma de podcast está indisponível. Tenta novamente mais tarde.');
-      }
-      const { data } = await response.json();
-      this.session = Promise.resolve(loginToken(data));
-      this.pending = undefined;
-    } catch (error) {
-      if (error instanceof MiniAppError) throw error;
-      throw publicationError('Não foi possível confirmar o código com a plataforma de podcast. Tenta novamente.');
-    } finally {
-      this.verifying = false;
-    }
+  constructor(private readonly api: string, private readonly program: string, accessToken: string,
+              private readonly request: PodcastRequest = fetch) {
+    this.authHeaders = { authorization: 'Bearer ' + accessToken };
   }
 
   private async page(url: URL, signal: AbortSignal) {
-    const session = this.token();
-    const get = async (token: Promise<string>) => this.request(url, {
-      headers: { authorization: 'Bearer ' + await token },
-      redirect: 'error',
-      signal,
-    });
-    const response = await get(session);
+    const response = await this.request(url, { headers: this.authHeaders, redirect: 'error', signal });
     if (response.status !== 401) return response;
     await response.body?.cancel();
-    if (this.session === session) this.session = undefined;
-    return get(this.token());
+    throw new PodcastCookieExpired();
   }
 
   private async findEpisode(query: string | undefined, signal: AbortSignal,
@@ -286,7 +179,7 @@ export class PodcastClient implements PodcastProvider {
       const response = await this.page(url, signal);
       if (!response.ok) {
         await response.body?.cancel();
-        if (response.status === 401 || response.status === 403)
+        if (response.status === 403)
           throw publicationError('A conta de podcast não conseguiu consultar o programa. Contacta o administrador.');
         if (response.status === 429)
           throw publicationError('A plataforma de podcast atingiu o limite de consultas. Tenta novamente mais tarde.');
@@ -309,7 +202,8 @@ export class PodcastClient implements PodcastProvider {
     };
     const unavailable = (error: unknown) => {
       // Status lists can still show the other services. An editor checking a publication needs the reason.
-      if (query !== undefined || this.pending) return null;
+      if (error instanceof PodcastCookieExpired) throw error;
+      if (query !== undefined) return null;
       if (error instanceof MiniAppError) throw error;
       if (signal.aborted) throw publicationError('A consulta dos episódios excedeu o tempo disponível. Tenta novamente.');
       throw publicationError('Não foi possível consultar os episódios na plataforma de podcast. Tenta novamente mais tarde.');
@@ -360,11 +254,11 @@ export class PodcastClient implements PodcastProvider {
       const signal = AbortSignal.any([ parentSignal, AbortSignal.timeout(5 * 60_000) ]);
       const api = (path: string) => new URL('/v1/private/' + path, this.api);
       const options = { signal, redirect: 'error' as const };
-      const authorization = async () => ({ authorization: 'Bearer ' + await this.token() });
       const pendingError = () => publicationError('A plataforma de podcast não confirmou os dados do episódio.');
       const readJson = async (result: Response) => {
         if (!result.ok) {
           await result.body?.cancel();
+          if (result.status === 401) throw new PodcastCookieExpired();
           throw pendingError();
         }
         try { return await result.json(); } catch { throw pendingError(); }
@@ -372,8 +266,6 @@ export class PodcastClient implements PodcastProvider {
       const checkedAvailability = async () => {
         const occupied = await this.dateOccupied(input.date);
         if (occupied === true) throw new MiniAppError(409, 'Já existe um episódio para esta data.');
-        if (occupied === null && this.pending)
-          throw new MiniAppError(409, 'Confirma o código do podcast antes de voltares a publicar.');
         if (occupied === null) throw publicationError('Não foi possível verificar se já existe um episódio para esta data.');
       };
       await checkedAvailability();
@@ -384,7 +276,7 @@ export class PodcastClient implements PodcastProvider {
       const scheduleDate = initialSchedule ? formatProviderDate(initialSchedule,
           (await readJson(await this.page(api('users/me'), signal))).data?.timeZone) : undefined;
       const { data: target } = await readJson(await this.request(api('audios/upload/presigned-url'), {
-        ...options, headers: await authorization(), method: 'POST',
+        ...options, headers: this.authHeaders, method: 'POST',
       }));
       const upload = httpsUrl(target?.uploadUrl);
       const download = httpsUrl(target?.downloadUrl);
@@ -396,7 +288,7 @@ export class PodcastClient implements PodcastProvider {
       await put.body?.cancel();
       if (!put.ok) throw publicationError('Não foi possível carregar o áudio do episódio.');
       const receipt = await readJson(await this.request(uploadUrl, {
-        ...options, headers: await authorization(), method: 'POST',
+        ...options, headers: this.authHeaders, method: 'POST',
         body: new URLSearchParams({
           file: download.href, size: String(input.audio.size), mimeType: 'audio/mpeg', programId: this.program,
         }),
@@ -406,7 +298,7 @@ export class PodcastClient implements PodcastProvider {
       const imageBody = new FormData();
       imageBody.set('image', Bun.file(join(filesFolder, 'podcast.jpeg'), { type: 'image/jpeg' }), 'podcast.jpeg');
       const { data: uploaded } = await readJson(await this.request(api('image-file-upload?objectType=AUDIO'), {
-        ...options, headers: await authorization(), method: 'POST', body: imageBody,
+        ...options, headers: this.authHeaders, method: 'POST', body: imageBody,
       }));
       const image = httpsUrl(uploaded?.[0]?.url);
       if (!image) throw publicationError('Não foi possível carregar a imagem do episódio.');
@@ -424,7 +316,7 @@ export class PodcastClient implements PodcastProvider {
       let response: Response;
       try {
         response = await this.request(api('audios'), {
-          ...options, method: 'POST', headers: { ...await authorization(), 'content-type': 'application/json' },
+          ...options, method: 'POST', headers: { ...this.authHeaders, 'content-type': 'application/json' },
           body: JSON.stringify(episode),
         });
       } catch {
@@ -432,6 +324,7 @@ export class PodcastClient implements PodcastProvider {
       }
       if ([ 400, 401, 403, 409, 422 ].includes(response.status)) {
         await response.body?.cancel();
+        if (response.status === 401) throw new PodcastCookieExpired();
         throw publicationError('A plataforma de podcast recusou a publicação. Verifica as definições do programa.');
       }
       try {
@@ -455,13 +348,6 @@ export class PodcastClient implements PodcastProvider {
     const checks: MeditationCheck[] = records.map(() => null);
     if (!records.length) return checks;
     const signal = AbortSignal.timeout(lookupTimeout);
-    // Sign in once before starting workers so a failed login does not leave a queue of retries.
-    try {
-      await this.token();
-    } catch (error) {
-      if (this.pending) return checks;
-      throw error;
-    }
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(4, records.length) }, async () => {
       while (next < records.length && !signal.aborted) {
@@ -474,27 +360,34 @@ export class PodcastClient implements PodcastProvider {
   }
 }
 
-export function configuredPodcastProvider(env: PodcastEnvironment = process.env as PodcastEnvironment): PodcastProvider {
+function unavailablePodcast(message: string): PodcastProvider {
+  return {
+    check: async records => {
+      if (records.length) throw new MiniAppError(503, message);
+      return [];
+    },
+  };
+}
+
+export function configuredPodcastProvider(env: PodcastEnvironment = process.env as PodcastEnvironment,
+                                          request: PodcastRequest = fetch): PodcastProvider {
   const creator = httpsOrigin(env.PODCAST_CREATOR_URL);
   const api = httpsOrigin(env.PODCAST_API_URL);
   const program = env.PODCAST_PROGRAM_ID?.trim();
-  const { PODCAST_EMAIL: email, PODCAST_PASSWORD: password } = env;
-  if (creator && api && program && /^\d+$/.test(program) && email?.trim() && password) {
-    const client = new PodcastClient(api, program, () => signIn(creator, api, email, password));
-    const uploadUrl = publicationSettings(creator, api, env.PODCAST_UPLOAD_URL);
-    return {
-      check: records => client.check(records),
-      get verification() { return client.verification; },
-      verify: (code, expiresAt) => client.verify(code, expiresAt),
-      dateOccupied: date => client.dateOccupied(date),
-      publicationScope: client.publicationScope,
-      publish: uploadUrl && client.publisher(uploadUrl),
-    };
-  }
+  const missing = 'A conta de podcast não está configurada. Contacta o administrador.';
+  if (!creator || !api || !program || !/^\d+$/.test(program)) return unavailablePodcast(missing);
+
+  if (!env.PODCAST_COOKIE?.trim()) return unavailablePodcast(missing);
+  const token = cookieToken(env.PODCAST_COOKIE);
+  if (!token)
+    return unavailablePodcast('O cookie da sessão do podcast não é válido. Contacta o administrador para o atualizar.');
+
+  const client = new PodcastClient(api, program, token, request);
+  const uploadUrl = publicationSettings(creator, api, env.PODCAST_UPLOAD_URL);
   return {
-    check: async records => {
-      if (records.length) throw new MiniAppError(503, 'A conta de podcast não está configurada. Contacta o administrador.');
-      return [];
-    },
+    check: records => client.check(records),
+    dateOccupied: date => client.dateOccupied(date),
+    publicationScope: client.publicationScope,
+    publish: uploadUrl && client.publisher(uploadUrl),
   };
 }
