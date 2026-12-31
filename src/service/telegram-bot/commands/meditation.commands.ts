@@ -386,12 +386,12 @@ export class MeditationCommands {
       let messages: string[];
       try {
         const audio = await this.download(file, 'audio', signal);
+        const transcript = await this.workflows.transcript(audio, signal);
+        signal.throwIfAborted();
         if (forEmojis) {
-          const transcript = await this.workflows.transcript(audio, signal);
-          signal.throwIfAborted();
           messages = await this.workflows.emojis(draft.title!, transcript, signal);
         } else {
-          const names = await this.workflows.suggest(audio, signal);
+          const names = await this.workflows.suggest(transcript, signal);
           messages = [ 'Etiquetas sugeridas para revisão\n' + names.join('\n') ];
         }
       } catch (error) {

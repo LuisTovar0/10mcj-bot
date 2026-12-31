@@ -438,18 +438,11 @@ export class MeditationPublisher {
     const recorded = Promise.withResolvers<void>();
     let result: PublisherResult;
     try {
-      const execute = async () => {
-        await auth();
-        return this.execute(draft, work, options, auth, recorded.promise);
-      };
-      const { jobs } = this.services;
-      const transcribing = (action === 'transcript' || action === 'tags') && !draft.transcript;
-      // Video joins the same queue via its cancellable history job. Never enqueue the parent as well.
-      const output = action === 'image' || transcribing
-          ? await jobs.runMedia(action === 'image' ? 'cover' : 'transcript', signal, work, execute, options.cover)
-          : action === 'tags' || action === 'emojis'
-              ? await jobs.text.run(signal, execute, work)
-              : await execute();
+      const execute = () => this.execute(draft, work, options, auth, recorded.promise);
+      // Video enters the media queue through its cancellable history job.
+      const output = action === 'image'
+          ? await this.services.jobs.runMedia('cover', signal, work, execute, options.cover)
+          : await execute();
       result = { ...output, state: 'ready' };
     } catch (error) {
       if (signal.aborted) result = { state: 'cancelled' };
@@ -474,25 +467,27 @@ export class MeditationPublisher {
                         recorded: Promise<void>): Promise<Omit<PublisherResult, 'state'>> {
     const { site, media, jobs, telegram, channel } = this.services;
     const { action, controller } = work;
-    const signal = AbortSignal.any([ controller.signal, AbortSignal.timeout(25 * 60_000) ]);
+    const readAudio = () => this.store.read(draft.audioId!, 'audio/mpeg');
+    const readImage = () => this.store.read(draft.image!.id, 'image/jpeg');
+    const start = async () => {
+      await authorize();
+      return AbortSignal.any([ controller.signal, AbortSignal.timeout(25 * 60_000) ]);
+    };
+    const transcribing = (action === 'transcript' || action === 'tags') && !draft.transcript;
+    const { signal, transcript } = transcribing
+        ? await jobs.runMedia('transcript', controller.signal, work, async () => {
+          const signal = await start();
+          return { signal, transcript: await site.transcript(await readAudio(), signal) };
+        })
+        : { signal: await start(), transcript: draft.transcript };
     const beginCommit = () => {
       signal.throwIfAborted();
       work.cancelId = undefined;
     };
-    const readAudio = () => this.store.read(draft.audioId!, 'audio/mpeg');
-    const readImage = () => this.store.read(draft.image!.id, 'image/jpeg');
-    const transcript = async () => {
-      if (draft.transcript) {
-        if (action === 'transcript') beginCommit();
-        return draft.transcript;
-      }
-      const generated = await site.transcript(await readAudio(), signal);
-      await authorize();
-      signal.throwIfAborted();
-      if (action === 'transcript') beginCommit();
-      await this.store.set(draft, { transcript: generated });
-      return generated;
-    };
+    if (transcribing) await authorize();
+    signal.throwIfAborted();
+    if (action === 'transcript') beginCommit();
+    if (transcribing) await this.store.set(draft, { transcript });
     switch (action) {
       case 'audio':
         await sendPreparedAudio(telegram, draft._id, await readAudio(), {
@@ -513,12 +508,10 @@ export class MeditationPublisher {
         return {};
       }
       case 'transcript':
-        await transcript();
         return {};
       case 'tags': {
-        const text = await transcript();
         signal.throwIfAborted();
-        const tags = await site.transcriptTags(text, signal);
+        const tags = await site.transcriptTags(transcript!, signal, { progress: work, authorize });
         await authorize();
         beginCommit();
         const applied = await this.store.set(draft, {
@@ -527,7 +520,7 @@ export class MeditationPublisher {
         return applied ? {} : { message: 'A seleção mudou durante a geração. Mantive a tua edição.' };
       }
       case 'emojis': {
-        const emojiOptions = await site.emojis(draft.title, draft.transcript!, signal);
+        const emojiOptions = await site.emojis(draft.title, transcript!, signal, { progress: work, authorize });
         await authorize();
         beginCommit();
         return { emojiOptions };

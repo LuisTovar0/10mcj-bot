@@ -23,14 +23,14 @@ import {
   dateField, invalid, mediaFile, meditationFields, readInput, reviewedMeditation, selectedAuthor, selectedTags,
   stringField,
 } from './input';
-import { type JobOutput, type MiniAppJobs, publicError } from './jobs';
+import { type JobResult, type MiniAppJobs, publicError } from './jobs';
 import { MiniAppError } from './mini-app-error';
 import { prepareShare } from './share';
 
 export interface MiniAppServices {
   telegram: Pick<IBotUtilsService, 'token' | 'apiMethod' | 'apiResult'>;
   lists: Pick<IListsService, 'admission' | 'canEditUser'>;
-  site: Pick<MeditationWorkflows, 'enabled' | 'suggestionsEnabled' | 'upcoming' | 'find' | 'choices' | 'audio' | 'suggest' | 'create' | 'replaceImage' | 'cmsPost' | 'publishCms'>;
+  site: Pick<MeditationWorkflows, 'enabled' | 'suggestionsEnabled' | 'upcoming' | 'find' | 'choices' | 'audio' | 'transcript' | 'suggest' | 'create' | 'replaceImage' | 'cmsPost' | 'publishCms'>;
   media: Pick<MiniAppMedia, 'coverEnabled' | 'coverDefaults' | 'coverBackground' | 'createCover' | 'createVideo'>;
   channel?: string;
   publisher?: Pick<MeditationPublisher, 'capabilities' | 'current' | 'create' | 'save' | 'reset' |
@@ -145,7 +145,7 @@ function publisherEdits(body: Record<string, unknown>): PublisherEdits {
 }
 
 async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, userId: number, dir: string,
-                          signal: AbortSignal, authorize: () => Promise<void>, svc: MiniAppServices): Promise<JobOutput> {
+                          signal: AbortSignal, authorize: () => Promise<void>, svc: MiniAppServices): Promise<JobResult> {
   const siteSignal = AbortSignal.any([ signal, AbortSignal.timeout(kind === 'meditations/suggest' ? 25 * 60_000 : 120_000) ]);
   switch (kind) {
     case 'audio/preview': {
@@ -195,9 +195,14 @@ async function executeJob(kind: MiniAppJobKind, body: Record<string, unknown>, u
       return {};
     case 'meditations/suggest': {
       await authorize();
-      const tags = await svc.site.suggest(mediaFile(body.audio, 'áudio'), siteSignal);
-      await authorize();
-      return { tags };
+      const transcript = await svc.site.transcript(mediaFile(body.audio, 'áudio'), siteSignal);
+      return {
+        generateTags: async progress => {
+          const tags = await svc.site.suggest(transcript, siteSignal, { progress, authorize });
+          await authorize();
+          return tags;
+        },
+      };
     }
     case 'meditations/audio': {
       const { audio, title } = await svc.site.audio(dateField(body.date), siteSignal);

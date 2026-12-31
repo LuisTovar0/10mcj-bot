@@ -46,6 +46,7 @@ export function miniAppFixture(root: string) {
       find: async () => testRecord, choices: async () => ({
         authors: [ { id: 'a1', name: 'João' } ], tags: [ { id: 't1', name: 'Oração' } ],
       }),
+      transcript: async () => 'Transcrição',
       suggest: async () => [ 'Oração' ],
       audio: async () => ({ title: testRecord.title, audio: new Blob([ 'cleaned audio' ], { type: 'audio/mpeg' }) }),
       create: async (input, check) => {

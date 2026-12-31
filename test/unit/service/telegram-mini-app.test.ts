@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { emptyFile, uploadLimitBytes, uploadTooLarge } from '../../../src/service/media-limits';
+import { MediaQueue } from '../../../src/service/media-worker/queue';
 import { MeditationError } from '../../../src/service/meditations/meditation';
 import { TelegramChatUnavailable, TelegramRejection } from '../../../src/service/telegram-bot/telegram-rejection';
 import { createMiniAppRoutes } from '../../../src/service/telegram-mini-app/api';
@@ -454,6 +455,49 @@ describe('[Unit] Mini App workflow API', () => {
     } finally {
       hold.resolve();
     }
+  });
+
+  it('releases the media slot and staged audio before a suggestion waits for text generation', async () => {
+    const { jobs, site } = fixture.services;
+    const hold = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const text = new MediaQueue();
+    const releaseText = Promise.withResolvers<void>();
+    const otherText = text.run(new AbortController().signal, () => releaseText.promise);
+    const first = jobs.start(10, 'video', randomUUID(), async () => {
+      await hold.promise;
+      return {};
+    });
+    site.transcript = async audio => {
+      assert.equal(await audio.text(), 'audio');
+      return 'Fé';
+    };
+    site.suggest = async (transcript, signal, request) => {
+      assert.equal(transcript, 'Fé');
+      assert.ok(request);
+      assert.equal(request.progress.queuePosition, undefined);
+      const tags = text.run(signal, async () => [ 'Fé' ], request.progress);
+      waiting.resolve();
+      return tags;
+    };
+    const form = new FormData();
+    form.set('audio', new Blob([ 'audio' ]), 'meditation.mp3');
+    const suggestion: MiniAppJob = await (await request('meditations/suggest', form)).json();
+    assert.equal(suggestion.queuePosition, 1);
+    const video = jobs.start(testEditor, 'video', randomUUID(), async () => ({}));
+    assert.equal(video.queuePosition, 2);
+    hold.resolve();
+    await waiting.promise;
+    assert.equal((await job(video.id)).state, 'ready');
+    assert.equal(first.state, 'ready');
+    assert.equal((await readdir(root)).some(name => name.startsWith('waiting-')), false);
+    assert.equal(jobs.find(testEditor, suggestion.id).view.queuePosition, 1);
+    jobs.cancel(testEditor, suggestion.id);
+    const cancelled = await job(suggestion.id);
+    assert.equal(cancelled.state, 'cancelled');
+    assert.equal(cancelled.queuePosition, undefined);
+    releaseText.resolve();
+    await otherText;
   });
 
   it('cancels the owner’s job and expires temporary files after an hour', async () => {

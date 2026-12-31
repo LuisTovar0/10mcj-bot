@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { codexCredentials } from '../../config/codex';
 import { tempFolder } from '../../config/constants';
 import { configuredMediaWorker, type MediaWorkerClient, MediaWorkerError } from '../media-worker/client';
-import { MediaQueue } from '../media-worker/queue';
+import { MediaQueue, type QueueProgress } from '../media-worker/queue';
 import { CodexThumbnailCli } from '../thumbnail/providers/codex-thumbnail-cli';
 import { isChatGptLoginCache } from '../thumbnail/providers/codex-thumbnail.service';
 import { type Choice, MeditationError } from './meditation';
@@ -152,6 +152,11 @@ export function selectedEmojiOptions(result: unknown): string[] {
   });
 }
 
+export interface TextRequest {
+  progress: QueueProgress;
+  authorize: () => Promise<void>;
+}
+
 export class TagSuggestions {
   private transcribing = false;
   private readonly worker?: MediaWorkerClient;
@@ -189,10 +194,10 @@ export class TagSuggestions {
   }
 
   private async structured<T>(property: string, schema: object, prompt: object, instructions: string, signal: AbortSignal,
-                              validate: (result: unknown) => T, failure: 'tags' | 'emojis'): Promise<T> {
+                              validate: (result: unknown) => T, failure: 'tags' | 'emojis', request?: TextRequest): Promise<T> {
     const cli = this.cli;
     if (!cli) throw new MeditationError(failure);
-    return this.textQueue.run(signal, () => mediaDirectory(async dir => {
+    const generate = () => mediaDirectory(async dir => {
       const schemaPath = join(dir, 'schema.json');
       const message = join(dir, 'result.json');
       await writeFile(schemaPath, JSON.stringify({
@@ -207,20 +212,25 @@ export class TagSuggestions {
       return validate(JSON.parse(await readFile(message, 'utf8')));
     }).catch(() => {
       throw new MeditationError(failure);
-    }));
+    });
+    return this.textQueue.run(signal, async () => {
+      await request?.authorize();
+      signal.throwIfAborted();
+      return generate();
+    }, request?.progress);
   }
 
-  tags(transcript: string, catalog: Choice[], signal: AbortSignal): Promise<Choice[]> {
+  tags(transcript: string, catalog: Choice[], signal: AbortSignal, request?: TextRequest): Promise<Choice[]> {
     if (!catalog.length) throw new MeditationError('tags');
     return this.structured('ids', { type: 'array', items: { type: 'string', enum: catalog.map(tag => tag.id) } },
         {
           catalog, transcript,
         }, `${ transcriptGuidance } Select the most relevant existing tag IDs for the meditation's themes. ` +
         'When details are uncertain, choose fewer, broader tags that the context supports.',
-        signal, result => tagsFrom(result, catalog), 'tags');
+        signal, result => tagsFrom(result, catalog), 'tags', request);
   }
 
-  emojis(title: string, transcript: string, signal: AbortSignal): Promise<string[]> {
+  emojis(title: string, transcript: string, signal: AbortSignal, request?: TextRequest): Promise<string[]> {
     return this.structured('emojis', { type: 'array', items: { type: 'string' } }, { title, transcript },
         `${ transcriptGuidance } Use the title to interpret ambiguous passages. If the transcript is too unclear to identify a specific subject, ` +
         'use the broader theme supported by the title and any coherent passages. ' +
@@ -228,11 +238,6 @@ export class TagSuggestions {
         'Prefer two distinct emojis per combination and use three or four only when they help describe the theme. ' +
         'Vary the combinations without repeating the same emojis in a different order. ' +
         'Avoid generic religious symbols unless specifically relevant. Join the emojis in each combination without spaces or other text.',
-        signal, selectedEmojiOptions, 'emojis');
-  }
-
-  async suggest(bytes: Buffer, catalog: Choice[], signal: AbortSignal): Promise<string[]> {
-    if (!this.enabled) throw new MeditationError('tags');
-    return (await this.tags(await this.transcript(bytes, signal), catalog, signal)).map(tag => tag.name);
+        signal, selectedEmojiOptions, 'emojis', request);
   }
 }

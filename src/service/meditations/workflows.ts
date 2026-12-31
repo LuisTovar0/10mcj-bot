@@ -2,7 +2,7 @@ import { normalizePhoto } from '../mini-app-media/photo';
 import type { CmsSelection } from '../telegram-mini-app/contracts';
 import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type { CmsDraft } from './cms';
-import { cleanAudio, TagSuggestions } from './media';
+import { cleanAudio, TagSuggestions, type TextRequest } from './media';
 import {
   type Choice, displayDate, lisbonDay, type Meditation, MeditationError, type MeditationLookup, parseDate,
 } from './meditation';
@@ -105,18 +105,18 @@ export class MeditationWorkflows {
     return this.suggestions.transcript(Buffer.from(await audio.arrayBuffer()), signal);
   }
 
-  async transcriptTags(transcript: string, signal: AbortSignal) {
-    return this.suggestions.tags(transcript, (await this.catalog.choices()).tags, signal);
+  async transcriptTags(transcript: string, signal: AbortSignal, request?: TextRequest) {
+    return this.suggestions.tags(transcript, (await this.catalog.choices()).tags, signal, request);
   }
 
-  emojis(title: string, transcript: string, signal: AbortSignal) {
-    return this.suggestions.emojis(title, transcript, signal);
+  emojis(title: string, transcript: string, signal: AbortSignal, request?: TextRequest) {
+    return this.suggestions.emojis(title, transcript, signal, request);
   }
 
-  async suggest(audio: Blob, signal: AbortSignal) {
+  async suggest(transcript: string, signal: AbortSignal, request?: TextRequest) {
     if (!this.suggestionsEnabled) throw new MeditationError('tags');
     const tags = await this.catalog.tags(signal);
-    return this.suggestions.suggest(Buffer.from(await audio.arrayBuffer()), tags, signal);
+    return (await this.suggestions.tags(transcript, tags, signal, request)).map(tag => tag.name);
   }
 }
 

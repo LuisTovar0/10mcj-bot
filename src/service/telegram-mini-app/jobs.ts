@@ -22,6 +22,10 @@ export interface JobOutput {
   deliver?: () => Promise<void>;
 }
 
+// A suggestion can continue on the text queue once the audio and media slot have been released.
+export type JobResult = JobOutput | { generateTags: (progress: QueueProgress) => Promise<string[]> };
+type JobWork = (dir: string, signal: AbortSignal) => Promise<JobResult>;
+
 interface Entry {
   owner: number;
   key: string;
@@ -65,7 +69,6 @@ export class MiniAppJobs {
   private readonly retention = 60 * 60_000;
   private readonly media = new MediaQueue();
   private readonly images = new MediaQueue();
-  readonly text = new MediaQueue();
 
   constructor(private readonly root = join(tempFolder, 'mini-app'), private readonly now = Date.now,
               private readonly cacheBytes = 512 * 1024 * 1024) {}
@@ -134,7 +137,7 @@ export class MiniAppJobs {
     }
   }
 
-  start(owner: number, kind: MiniAppJobKind, key: string, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>,
+  start(owner: number, kind: MiniAppJobKind, key: string, work: JobWork,
         options: { previewId?: string; audioBytes?: number; publisher?: Entry['publisher']; uploads?: object } = {}) {
     const { previewId, audioBytes = uploadLimitBytes, publisher, uploads } = options;
     const existing = this.previous(owner, kind, key);
@@ -165,7 +168,7 @@ export class MiniAppJobs {
     return view;
   }
 
-  private async run(entry: Entry, work: (dir: string, signal: AbortSignal) => Promise<JobOutput>, uploads?: object) {
+  private async run(entry: Entry, work: JobWork, uploads?: object) {
     const { view, dir, controller } = entry;
     try {
       const execute = async () => {
@@ -173,12 +176,13 @@ export class MiniAppJobs {
         controller.signal.throwIfAborted();
         return work(dir, controller.signal);
       };
-      const {
-        deliver, ...output
-      } = view.kind === 'video' || view.kind === 'cover' || view.kind === 'meditations/suggest'
+      const result = view.kind === 'video' || view.kind === 'cover' || view.kind === 'meditations/suggest'
           ? await this.runMedia(view.kind === 'meditations/suggest' ? 'transcript' : view.kind,
               controller.signal, view, execute, uploads)
           : await execute();
+      controller.signal.throwIfAborted();
+      const { deliver, ...output }: JobOutput = 'generateTags' in result
+          ? { tags: await result.generateTags(view) } : result;
       entry.bytes = output.file ? (await stat(output.file.path)).size : 0;
       controller.signal.throwIfAborted();
       entry.output = output;

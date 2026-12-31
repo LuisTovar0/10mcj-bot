@@ -278,14 +278,14 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
         _id: testEditor, id, revision: 0, date: '2099-12-14', title: 'Teste', duration: 12,
         audioId: await store.put(new Blob([ 'audio' ]), 'audio.mp3'), audioName: 'audio.mp3',
         image: { id: await store.put(new Blob([ 'image' ]), 'image.jpg'), name: 'image.jpg' },
-        transcript: 'Teste', author: null, tags: [], subtitle: '', youtube: '', emojis: '', actions: {},
+        author: null, tags: [], subtitle: '', youtube: '', emojis: '', actions: {},
       });
       let attempts = 0;
       const publisher = new MeditationPublisher({
         ...services,
         site: {
           ...services.site, transcriptEnabled: true, textEnabled: true,
-          transcript: async () => { throw new Error('Already transcribed'); },
+          transcript: async () => 'Teste',
           transcriptTags: async (_, signal) => {
             generating.resolve();
             return prepare('tags', signal);
@@ -339,8 +339,12 @@ describe('Meditation publisher with MongoDB and the Mini App', () => {
       await assert.rejects(publisher.reset(testEditor, id), { status: 409 });
       finish.resolve();
       while (!(await publisher.current(testEditor))?.actions.video?.message) await delay(5);
-      await Promise.all([ start('video'), start('tags') ]);
-      await Promise.all([ rendering.promise, generating.promise ]);
+      await start('tags');
+      await generating.promise;
+      assert.equal((await publisher.current(testEditor))?.transcript, 'Teste');
+      // Tag generation remains pending while the released transcription slot renders a video.
+      await start('video');
+      await rendering.promise;
       const video = services.jobs.activeVideo(testEditor, id);
       assert.ok(video);
       await publisher.reset(testEditor, id);

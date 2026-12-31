@@ -6,6 +6,8 @@ import os from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { separatorColors, type ThumbnailStyle } from "../../../../src/domain/thumbnail-style";
 import { TagSuggestions } from "../../../../src/service/meditations/media";
+import { MeditationSite } from "../../../../src/service/meditations/site";
+import { MeditationWorkflows } from "../../../../src/service/meditations/workflows";
 import AiThumbnailService, { selectThumbnailProvider } from "../../../../src/service/thumbnail/ai-thumbnail.service";
 import CodexThumbnailService from "../../../../src/service/thumbnail/providers/codex-thumbnail.service";
 
@@ -424,9 +426,29 @@ if (output) fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JS
       assert.deepEqual(await job(covers), { status: 'ready', png: png('green'), quality: 'accepted' });
       const suggestions = new TagSuggestions();
       const signal = AbortSignal.timeout(5_000);
-      assert.deepEqual(await Promise.all([
-        suggestions.tags('paz', catalog, signal), suggestions.emojis(title, 'paz', signal),
-      ]), [ catalog, emojis ]);
+      const site = new MeditationSite({ url: 'https://example.test', username: 'test', password: 'test' });
+      site.tags = async () => catalog;
+      const workflow = () => new MeditationWorkflows(site, suggestions, { check: async () => [] }, { check: async () => [] });
+      const hold = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const tags = workflow().suggest('paz', signal, {
+        progress: {}, authorize: async () => {
+          started.resolve();
+          await hold.promise;
+        },
+      });
+      await started.promise;
+      const progress: { queuePosition?: number } = {};
+      let authorized = false;
+      const options = workflow().emojis(title, 'paz', signal, {
+        progress, authorize: async () => { authorized = true; },
+      });
+      assert.equal(progress.queuePosition, 1);
+      assert.equal(authorized, false);
+      hold.resolve();
+      assert.deepEqual(await Promise.all([ tags, options ]), [ [ 'Fé' ], emojis ]);
+      assert.equal(authorized, true);
+      assert.equal(progress.queuePosition, undefined);
       assert.deepEqual(requests, []);
       assert.equal(await suggestions.transcript(Buffer.from('audio'), signal), 'paz');
       assert.deepEqual(requests, [ '/v1/transcript' ]);
