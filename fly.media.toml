@@ -43,8 +43,9 @@ policy = "on-failure"
 processes = ["media"]
 
 [[vm]]
-cpu_kind = "shared"
+# Reserve sustained CPU time for Whisper and FFmpeg's two-thread video encoder.
+cpu_kind = "performance"
 cpus = 2
-memory = "2gb"
+memory = "4gb"
 persist_rootfs = "never"
 processes = ["media"]

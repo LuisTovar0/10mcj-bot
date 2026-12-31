@@ -5,7 +5,7 @@ Both Fly apps run in Paris (`cdg`) under the project's `.fly-account3` account.
 | App               | Resources                             | Lifetime                                                                                              |
 |-------------------|---------------------------------------|-------------------------------------------------------------------------------------------------------|
 | `10mcj-bot`       | 1 shared CPU, 512 MB RAM, 512 MB swap | Always on for Telegram polling, the Mini App, delivery, podcast sessions, and Codex covers and text.    |
-| `10mcj-bot-media` | 2 shared CPUs, 2 GB RAM               | Flycast starts it for transcription and video rendering. Fly Proxy stops it after several idle minutes. |
+| `10mcj-bot-media` | 2 performance vCPUs, 4 GB RAM         | Flycast starts it for transcription and video rendering. Fly Proxy stops it after several idle minutes. |
 
 Keep exactly one active poller per bot token, including local development processes.
 The media app never polls Telegram, publishes content or connects to MongoDB.
@@ -13,6 +13,8 @@ The bot handles authorization, quotas, job history and delivery. It sends transc
 and video rendering requests over the private network with authentication and keeps
 each request open through processing. The worker deletes its temporary files and returns
 the result to the bot.
+Performance vCPUs give Whisper and FFmpeg sustained CPU time. Whisper transcribes
+on one thread and FFmpeg uses two threads for its video encoder.
 
 ## Concurrent media jobs
 
