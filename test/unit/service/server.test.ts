@@ -177,7 +177,7 @@ describe("[Unit] HTTP server", () => {
       await page.getByText(notice, { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Voltar a verificar o podcast' }).click();
       await page.getByText('Uma pausa', { exact: true }).waitFor();
-      assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
+      await page.getByText(notice, { exact: true }).waitFor({ state: 'detached' });
     } finally {
       fixture.services.site.upcoming = upcoming;
       await browser.close();
