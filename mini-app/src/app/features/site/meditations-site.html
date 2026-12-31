@@ -12,6 +12,16 @@
         }
     </ul>
 </ng-template>
+<ng-template #podcastStatus let-record>
+    @if (record?.podcastVerification; as verification) {
+        <app-podcast-verification [verification]="verification" (refresh)="refreshPodcast()" />
+    } @else if (record && record.status.podcast === null) {
+        <p class="hint" role="status">{{ record.podcastNotice || 'Não foi possível verificar os episódios do podcast.' }}</p>
+        <button matButton="outlined" type="button" [disabled]="loading() || api.expired()" (click)="refreshPodcast()">
+            Voltar a verificar o podcast
+        </button>
+    }
+</ng-template>
 <ng-template #editMeditation let-record>
     @if (canEdit()) {
         <button matButton="filled" type="button" [disabled]="api.expired()"
@@ -23,9 +33,8 @@
 @switch (operation()) {
     @case ("upcoming") {
         @if (!loading() && !error()) {
-            @if (upcoming()[0]?.podcastVerification; as verification) {
-                <app-podcast-verification [verification]="verification" (refresh)="load()" />
-            }
+            <ng-container [ngTemplateOutlet]="podcastStatus"
+                          [ngTemplateOutletContext]="{ $implicit: upcomingPodcast() }" />
             <mat-list role="list" aria-label="Próximas meditações">
                 @for (record of upcoming(); track record.id) {
                     <mat-list-item role="listitem" class="meditation-record" lines="3">
@@ -60,9 +69,8 @@
                 </button>
             </form>
             @if (found(); as record) {
-                @if (record.podcastVerification; as verification) {
-                    <app-podcast-verification [verification]="verification" (refresh)="find(record.date)" />
-                }
+                <ng-container [ngTemplateOutlet]="podcastStatus"
+                              [ngTemplateOutletContext]="{ $implicit: record }" />
                 <mat-card appearance="outlined">
                     <mat-card-content>
                         <h3>{{ record.title }}</h3>

@@ -174,6 +174,12 @@ describe('Meditation publication checks', () => {
       const pending = client.verification!;
       assert.deepEqual(pending, { codeLength: 6, expiresAt: pending.expiresAt });
       assert.ok(pending.expiresAt >= start + 300_000 && pending.expiresAt <= Date.now() + 300_000);
+      const site = new MeditationSite({ url: 'https://example.test', username: 'test', password: 'test' });
+      site.findWithAssets = async () => ({ ...record, assets: { image: false, audio: true } });
+      const workflow = new MeditationWorkflows(site, new TagSuggestions(), { check: async () => [ true ] }, client);
+      assert.deepEqual(await workflow.find(record.date), {
+        ...record, status: { image: false, audio: true, youtube: true, podcast: null }, podcastVerification: pending,
+      });
       assert.equal(await client.dateOccupied(record.date), null);
       assert.equal(signIns, 1);
       await assert.rejects(client.verify('abc012', pending.expiresAt - 1), { status: 409 });
@@ -212,6 +218,7 @@ describe('Meditation publication checks', () => {
     const unavailable = new PodcastClient('https://api.example.test', '123', async () => {
       throw new Error('private form and credentials');
     });
+    await assert.rejects(unavailable.check([ record ]), { status: 502, message: /iniciar sessão/ });
     await assert.rejects(unavailable.dateOccupied(record.date), { status: 502, message: /iniciar sessão/ });
     for (const [ status, message ] of [ [ 403, /conta/ ], [ 429, /limite/ ] ] as const) {
       const client = new PodcastClient('https://api.example.test', '123', async () => 'token',
@@ -232,7 +239,8 @@ describe('Meditation publication checks', () => {
   });
 
   it('leaves podcast results unknown when configuration or the API response is invalid', async () => {
-    assert.deepEqual(await configuredPodcastProvider({}).check([ record ]), [ null ]);
+    assert.deepEqual(await configuredPodcastProvider({}).check([]), []);
+    await assert.rejects(configuredPodcastProvider({}).check([ record ]), { status: 503, message: /configurada/ });
     const config = {
       PODCAST_CREATOR_URL: 'https://creator.example.test/',
       PODCAST_API_URL: 'https://api.example.test',
@@ -246,7 +254,7 @@ describe('Meditation publication checks', () => {
       { PODCAST_API_URL: 'https://api.example.test/path' },
       { PODCAST_CREATOR_URL: 'https://user@creator.example.test' },
     ]) {
-      assert.deepEqual(await configuredPodcastProvider({ ...config, ...invalid }).check([ record ]), [ null ]);
+      await assert.rejects(configuredPodcastProvider({ ...config, ...invalid }).check([ record ]), { status: 503 });
     }
     const client = new PodcastClient(config.PODCAST_API_URL, '123', async () => 'token',
         async () => Response.json({ data: { total: 3, items: [] } }));
@@ -260,6 +268,7 @@ describe('Meditation publication checks', () => {
         { check: async () => { throw new Error('test outage'); } });
     assert.deepEqual(await workflow.find(record.date), {
       ...record, status: { image: false, audio: true, youtube: true, podcast: null },
+      podcastNotice: 'Não foi possível verificar os episódios do podcast.',
     });
   });
 });

@@ -25,6 +25,7 @@ export interface PodcastVerification {
 export interface MeditationLookup extends Meditation {
   status: MeditationAssets & { youtube: MeditationCheck; podcast: MeditationCheck };
   podcastVerification?: PodcastVerification;
+  podcastNotice?: string;
 }
 
 export const meditationCheckLabels = {

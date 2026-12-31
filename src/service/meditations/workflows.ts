@@ -1,5 +1,6 @@
 import { normalizePhoto } from '../mini-app-media/photo';
 import type { CmsSelection } from '../telegram-mini-app/contracts';
+import { MiniAppError } from '../telegram-mini-app/mini-app-error';
 import type { CmsDraft } from './cms';
 import { cleanAudio, TagSuggestions } from './media';
 import {
@@ -44,15 +45,18 @@ export class MeditationWorkflows {
     if (!records.length) return [];
     const [ youtube, podcast ] = await Promise.allSettled([ this.youtube.check(records), this.podcast.check(records) ]);
     const podcastVerification = this.podcast.verification;
-    return records.map(({ assets, ...record }, index) => ({
-      ...record,
-      ...(podcastVerification && { podcastVerification }),
-      status: {
-        ...assets,
-        youtube: (youtube.status === 'fulfilled' ? youtube.value[index] : null) ?? null,
-        podcast: (podcast.status === 'fulfilled' ? podcast.value[index] : null) ?? null,
-      },
-    }));
+    const podcastNotice = podcast.status === 'rejected' && podcast.reason instanceof MiniAppError
+        ? podcast.reason.message : 'Não foi possível verificar os episódios do podcast.';
+    return records.map(({ assets, ...record }, index) => {
+      const checked = (podcast.status === 'fulfilled' ? podcast.value[index] : null) ?? null;
+      return {
+        ...record,
+        ...(checked === null && (podcastVerification ? { podcastVerification } : { podcastNotice })),
+        status: {
+          ...assets, youtube: (youtube.status === 'fulfilled' ? youtube.value[index] : null) ?? null, podcast: checked,
+        },
+      };
+    });
   }
 
   async upcoming() { return this.withStatus(await this.catalog.upcoming(lisbonDay())); }

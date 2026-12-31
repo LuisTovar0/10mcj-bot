@@ -51,6 +51,11 @@ export class MeditationsSite implements OnInit {
   protected readonly loading = signal(false);
   protected readonly error = signal("");
   protected readonly upcoming = signal<MeditationLookup[]>([]);
+  protected readonly upcomingPodcast = computed(() => {
+    const records = this.upcoming();
+    return records.find(record => record.podcastVerification)
+      ?? records.find(record => record.status.podcast === null);
+  });
   protected readonly choices = signal<{ authors: Choice[]; tags: Choice[] } | undefined>(undefined);
   protected readonly selectedTags = signal<Choice[]>([]);
   protected readonly found = signal<MeditationLookup | null>(null);
@@ -112,6 +117,12 @@ export class MeditationsSite implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  protected refreshPodcast(): void {
+    const record = this.found();
+    if (this.operation() === "find" && record) void this.find(record.date);
+    else void this.load();
   }
 
   protected resetLookup(): void {

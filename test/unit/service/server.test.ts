@@ -152,6 +152,36 @@ describe("[Unit] HTTP server", () => {
     });
   });
 
+  it("offers a podcast retry and shows the code field when the provider requests verification", async function () {
+    this.timeout(15_000);
+    const browser = await chromium.launch();
+    const upcoming = fixture.services.site.upcoming;
+    const notice = 'Não foi possível iniciar sessão no podcast. Tenta novamente mais tarde.';
+    let firstCheck = true;
+    fixture.services.site.upcoming = async () => {
+      const result = await upcoming();
+      const detail = firstCheck ? { podcastNotice: notice }
+          : { podcastVerification: { codeLength: 6, expiresAt: Date.now() + 300_000 } };
+      firstCheck = false;
+      return result.map(record => ({ ...record, ...detail, status: { ...record.status, podcast: null } }));
+    };
+    try {
+      const page = await browser.newPage();
+      await page.route('https://telegram.org/js/telegram-web-app.js?65', route => route.fulfill({
+        contentType: 'text/javascript',
+        body: `window.Telegram = { WebApp: { initData: ${ JSON.stringify(launchData()) },
+          ready() {}, expand() {}, isVersionAtLeast() { return true; } } };`,
+      }));
+      await page.goto(baseUrl + '/mini-app?view=upcoming');
+      await page.getByText(notice, { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Voltar a verificar o podcast' }).click();
+      await page.getByLabel('Código do podcast').waitFor();
+    } finally {
+      fixture.services.site.upcoming = upcoming;
+      await browser.close();
+    }
+  });
+
   it("runs the signed Telegram flow using the compiled Mini App", async function () {
     this.timeout(90_000);
     const appUrl = baseUrl + "/mini-app";

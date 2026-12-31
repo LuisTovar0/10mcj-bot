@@ -458,8 +458,9 @@ export class PodcastClient implements PodcastProvider {
     // Sign in once before starting workers so a failed login does not leave a queue of retries.
     try {
       await this.token();
-    } catch {
-      return checks;
+    } catch (error) {
+      if (this.pending) return checks;
+      throw error;
     }
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(4, records.length) }, async () => {
@@ -490,5 +491,10 @@ export function configuredPodcastProvider(env: PodcastEnvironment = process.env 
       publish: uploadUrl && client.publisher(uploadUrl),
     };
   }
-  return { check: async records => records.map(() => null) };
+  return {
+    check: async records => {
+      if (records.length) throw new MiniAppError(503, 'A conta de podcast não está configurada. Contacta o administrador.');
+      return [];
+    },
+  };
 }
