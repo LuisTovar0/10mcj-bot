@@ -4,9 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { VideoInputError } from '../../../src/service/interfaces/i-video.service';
-import {
-  configuredMediaWorker, type MediaWorkerClient, MediaWorkerError,
-} from '../../../src/service/media-worker/client';
+import { configuredMediaWorker, MediaWorkerClient, MediaWorkerError } from '../../../src/service/media-worker/client';
 import { keepWorkerAlive, progressHeader, workerResult } from '../../../src/service/media-worker/progress';
 import { MediaQueue, MediaQueueFull, type QueueProgress } from '../../../src/service/media-worker/queue';
 import { serveMediaWorker } from '../../../src/service/media-worker/server';
@@ -95,9 +93,11 @@ describe('Private media worker', function () {
       }
       reader.releaseLock();
       const bytes = Buffer.concat([ Buffer.from([ 10, 32, 0, 255 ]), randomBytes(256 * 1024) ]);
-      job.resolve(new Response(bytes, { headers: {
-        'content-type': 'video/mp4', 'content-length': String(bytes.length), 'x-video-seconds': '90',
-      } }));
+      job.resolve(new Response(bytes, {
+        headers: {
+          'content-type': 'video/mp4', 'content-length': String(bytes.length), 'x-video-seconds': '90',
+        },
+      }));
       const result = await workerResult(response);
       assert.equal(result.headers.get('x-video-seconds'), '90');
       assert.equal(result.headers.get('content-length'), String(bytes.length));
@@ -123,6 +123,40 @@ describe('Private media worker', function () {
     assert.equal(result.status, 422);
     assert.deepEqual(await result.json(), { kind: 'transcriptEmpty' });
     await assert.rejects(workerResult(new Response('   ', { headers: { [progressHeader]: '1' } })));
+  });
+
+  it('sends Flycast health requests while waiting for media and stops once the result arrives', async () => {
+    const result = Promise.withResolvers<Response>();
+    const pinged = Promise.withResolvers<void>();
+    let healthRequests = 0;
+    let mediaRequests = 0;
+    const delayed = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch(request) {
+        if (new URL(request.url).pathname === '/health') {
+          healthRequests++;
+          if (healthRequests === 2) pinged.resolve();
+          return new Response(null, { status: healthRequests === 1 ? 503 : 200 });
+        }
+        mediaRequests++;
+        return keepWorkerAlive(result.promise, 5);
+      },
+    });
+    const client = new MediaWorkerClient(delayed.url.origin, token, 20);
+    const pending = client.transcript(audio, signal);
+    try {
+      await Promise.race([ pinged.promise, pending ]);
+      result.resolve(Response.json({ transcript: 'paz' }));
+      assert.equal(await pending, 'paz');
+      assert.equal(mediaRequests, 1);
+      const received = healthRequests;
+      assert.ok(received >= 2);
+      await Bun.sleep(60);
+      assert.equal(healthRequests, received);
+    } finally {
+      result.resolve(new Response(null, { status: 500 }));
+      await delayed.stop(true);
+    }
   });
 
   it('serializes video and transcription requests from independent clients', async () => {

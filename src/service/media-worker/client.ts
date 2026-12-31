@@ -29,14 +29,25 @@ export function configuredMediaWorker(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export class MediaWorkerClient implements IVideoService {
-  constructor(private readonly origin: string, private readonly token: string) {}
+  constructor(private readonly origin: string, private readonly token: string,
+              private readonly healthIntervalMs = 30_000) {}
 
   private async post(action: 'transcript' | 'video', body: BodyInit, signal: AbortSignal) {
     signal.throwIfAborted();
+    const requestSignal = AbortSignal.any([ signal, AbortSignal.timeout(mediaDeadline) ]);
+    const health = new AbortController();
+    const healthSignal = AbortSignal.any([ requestSignal, health.signal ]);
+    // Send Flycast traffic while the request is queued or computing.
+    const heartbeat = setInterval(() => {
+      void fetch(`${ this.origin }/health`, {
+        signal: AbortSignal.any([ healthSignal, AbortSignal.timeout(5_000) ]), cache: 'no-store', redirect: 'error',
+      }).then(response => response.body?.cancel()).catch(() => {});
+    }, this.healthIntervalMs);
+    heartbeat.unref();
     try {
       // One request owns the job for its entire lifetime, including worker wake-up and queueing.
       const response = await workerResult(await fetch(`${ this.origin }/v1/${ action }`, {
-        method: 'POST', body, signal: AbortSignal.any([ signal, AbortSignal.timeout(mediaDeadline) ]),
+        method: 'POST', body, signal: requestSignal,
         headers: { authorization: `Bearer ${ this.token }`, [progressHeader]: '1' }, redirect: 'error', timeout: false,
       }));
       if (response.ok) return response;
@@ -53,6 +64,9 @@ export class MediaWorkerClient implements IVideoService {
       signal.throwIfAborted();
       if (error instanceof MeditationError || error instanceof VideoInputError || error instanceof MediaWorkerError) throw error;
       throw new MediaWorkerError();
+    } finally {
+      clearInterval(heartbeat);
+      health.abort();
     }
   }
 

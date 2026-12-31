@@ -102,9 +102,10 @@ setup or a coordinated rotation. Deploy both apps together after rotation.
 
 Only the bot sets `MEDIA_WORKER_URL=http://10mcj-bot-media.flycast` in `fly.toml`.
 Without that URL, local Docker and standalone deployments continue to process media locally.
-Fly's HTTP idle timeout is set to 900 seconds. For long jobs the worker sends a
-heartbeat every four minutes so the same connection can carry the result up to
-the 20-minute video or 25-minute transcription deadline.
+The bot sends a `/health` request over Flycast every 30 seconds while it awaits a
+media job. The original request stays active and carries the result. The worker
+sends progress bytes every four minutes to keep it within Fly's 900-second HTTP
+idle timeout, up to the 20-minute video or 25-minute transcription deadline.
 Fly bills the stopped worker's root filesystem and the time it runs, including its idle
 grace period. See [Fly pricing](https://docs.fly.io/about/pricing).
 
